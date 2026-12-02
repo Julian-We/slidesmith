@@ -41,7 +41,7 @@ if [ -z "$url" ]; then
 fi
 ok "launcher started at $url"
 
-[ -d "$deck" ] && ok "missing folder was created with --yes" || bad "deck folder not created"
+if [ -d "$deck" ]; then ok "missing folder was created with --yes"; else bad "deck folder not created"; fi
 
 case "$url" in
   http://127.0.0.1:*) ok "bound to 127.0.0.1 only" ;;
@@ -61,7 +61,7 @@ case "$deck_status" in
   *) bad "/api/deck hostPath: $deck_status" ;;
 esac
 
-curl -fsS -o /dev/null "${url}" && ok "editor page served" || bad "editor page not served"
+if curl -fsS -o /dev/null "${url}"; then ok "editor page served"; else bad "editor page not served"; fi
 
 name="$(docker ps --format '{{.Names}}' --filter 'name=^slidesmith-' | head -n 1)"
 docker exec "$name" sh -c 'echo probe > /deck/ownership-probe.txt'
@@ -70,8 +70,11 @@ if [ "$(uname -s)" = "Darwin" ]; then
 else
   owner="$(stat -c '%u' "$deck/ownership-probe.txt")"
 fi
-[ "$owner" = "$(id -u)" ] && ok "files written in the container are owned by the host user" ||
+if [ "$owner" = "$(id -u)" ]; then
+  ok "files written in the container are owned by the host user"
+else
   bad "file owner uid $owner, expected $(id -u)"
+fi
 
 if docker exec "$name" sh -c 'touch /app/x' 2>/dev/null; then
   bad "container root filesystem is writable"
