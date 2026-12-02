@@ -1,0 +1,108 @@
+<!doctype html>
+<!-- Leading comment before <html>: must survive. -->
+<html lang="en" data-custom-root="yes">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Kitchen sink &amp; friends</title>
+    <link rel="stylesheet" href="lib/reveal/reveal.css">
+    <link rel="stylesheet" href="lib/reveal/theme/white.css" id="theme">
+    <link rel="stylesheet" href="theme/custom.css">
+    <style>
+      /* Hand-written CSS with tricky characters: < > & "quotes" */
+      .reveal .callout::before { content: "<note> & \"stuff\""; }
+      section[data-state="dark"] { background: #111; }
+    </style>
+    <script type="application/ld+json">{"@context": "https://schema.org", "name": "A </b> deck"}</script>
+  </head>
+  <body class="custom-body">
+    <div class="reveal">
+      <div class="slides">
+        <!-- Comment between slides -->
+        <section data-background-color="#fdf6e3" data-state="title" id="title" class="custom-title">
+          <h1>Kitchen&nbsp;Sink</h1>
+          <p class="subtitle" style="color: rgb(10, 20, 30); font-variant: small-caps">Entities: &lt;tag&gt; &amp; &copy; &#x1F600; &quot;quoted&quot;</p>
+          <aside class="notes">
+            Speaker notes with <em>markup</em> &amp; entities.
+            Second line.
+          </aside>
+        </section>
+
+        <section>
+          <section id="vertical-1" data-auto-animate>
+            <h2 data-id="heading">Vertical one</h2>
+            <div data-id="box" style="position: absolute; left: 100px; top: 200px; width: 300px; height: 150px; background: tomato"></div>
+          </section>
+          <section id="vertical-2" data-auto-animate data-auto-animate-easing="ease-out">
+            <h2 data-id="heading">Vertical two</h2>
+            <div data-id="box" style="position: absolute; left: 800px; top: 500px; width: 300px; height: 150px; background: tomato"></div>
+          </section>
+        </section>
+
+        <section id="fragments">
+          <ul>
+            <li class="fragment" data-fragment-index="1">First</li>
+            <li class="fragment fade-up" data-fragment-index="3">Third</li>
+            <li class="fragment highlight-red" data-fragment-index="2">Second</li>
+          </ul>
+          <span class="fragment custom-fragment" data-svg-step="svg1-PGCs:0" data-fragment-index="4"></span>
+        </section>
+
+        <section id="code">
+          <pre><code class="language-js" data-trim data-line-numbers="1|3-4">
+const a = 1 < 2 && 3 > 2;
+if (a) {
+  console.log("&lt;/section&gt; inside code is just text");
+}
+          </code></pre>
+          <pre>
+
+Two leading newlines in a pre (the parser eats the first one).
+    Indented line.</pre>
+        </section>
+
+        <section id="custom-elements">
+          <my-widget foo="bar" data-x='single "quoted"' hidden>
+            <my-slot name="a">Custom element content</my-slot>
+          </my-widget>
+          <template id="tpl"><div class="from-template">Template <b>content</b></div></template>
+          <table>
+            <tr><td>No tbody in source</td><td colspan="2">cell</td></tr>
+          </table>
+          <video controls muted data-autoplay width="640">
+            <source src="assets/clip.mp4" type="video/mp4">
+          </video>
+          <iframe data-src="https://example.org" data-preload width="400" height="300"></iframe>
+          <input type="checkbox" checked disabled>
+          <p>Line<br>break and <wbr>word break, emoji 🐟, NBSP:&nbsp;:end</p>
+        </section>
+
+        <section id="math">
+          <p>Inline \(e^{i\pi} + 1 = 0\) and display:</p>
+          $$\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}$$
+        </section>
+
+        <section id="svg-inline" data-slidesmith-test="svg">
+          <!-- EMBRYO_SVG -->
+          <svg viewBox="0 0 100 100" width="200" height="200" xmlns:xlink="http://www.w3.org/1999/xlink">
+            <defs><linearGradient id="grad"><stop offset="0" stop-color="red"/></linearGradient></defs>
+            <use xlink:href="#grad-shape" href="#grad-shape"/>
+            <foreignObject x="0" y="0" width="50" height="50"><div xmlns="http://www.w3.org/1999/xhtml">HTML in SVG</div></foreignObject>
+            <path id="grad-shape" d="M0,0 L100,100" fill="url(#grad)" stroke-dasharray="4 2"/>
+          </svg>
+          <script type="application/json" class="ss-anim">{"version":1,"steps":[{"target":"svg1-PGCs","type":"fade-in","trigger":"click"}]}</script>
+        </section>
+      </div>
+    </div>
+
+    <script src="lib/reveal/reveal.js"></script>
+    <script src="lib/reveal/plugin/notes.js"></script>
+    <script>
+      // Custom user script: must survive byte-for-byte. Contains "</div>" in a string and a < b.
+      const html = '<div>' + '<' + '/div>';
+      if (1 < 2) { console.log(html); }
+      Reveal.initialize({ hash: true, width: 1920, height: 1080, plugins: [RevealNotes] });
+    </script>
+  </body>
+</html>
+<!-- Trailing comment after </html>: must survive. -->

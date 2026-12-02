@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Install the slidesmith launcher: symlink bin/slidesmith into ~/.local/bin (or $1).
+set -euo pipefail
+
+repo="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+target_dir="${1:-$HOME/.local/bin}"
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/slidesmith"
+
+mkdir -p "$target_dir" "$config_dir/templates"
+chmod 700 "$config_dir"
+chmod +x "$repo/bin/slidesmith"
+ln -sf "$repo/bin/slidesmith" "$target_dir/slidesmith"
+echo "Installed: $target_dir/slidesmith -> $repo/bin/slidesmith"
+
+case ":$PATH:" in
+  *":$target_dir:"*) ;;
+  *) echo "Note: $target_dir is not on your PATH. Add it, e.g.: export PATH=\"$target_dir:\$PATH\"" ;;
+esac
+
+if [ ! -f "$config_dir/token" ]; then
+  cat <<EOF
+
+Optional, for AI features: create a Claude subscription token and store it:
+  claude setup-token
+  (umask 077; printf '%s' '<token>' > "$config_dir/token")
+EOF
+fi
+
+echo
+echo "The Docker image is built automatically on the first run. Try: slidesmith ~/my-deck"

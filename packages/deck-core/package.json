@@ -1,0 +1,13 @@
+{
+  "name": "@slidesmith/deck-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Isomorphic reveal.js deck parsing, editing and serialization (standard DOM APIs only).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

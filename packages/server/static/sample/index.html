@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>slidesmith sample deck</title>
+    <link rel="stylesheet" href="/vendor/reveal/reveal.css" />
+    <link rel="stylesheet" href="/vendor/reveal/theme/white.css" />
+    <style>
+      .reveal .slides section {
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="reveal">
+      <div class="slides">
+        <section>
+          <h1 style="position: absolute; left: 160px; top: 380px; width: 1600px">slidesmith</h1>
+          <p style="position: absolute; left: 160px; top: 560px; width: 1600px">
+            Phase 0 preview: vendored reveal.js, 1920×1080 canvas, free positioning.
+          </p>
+        </section>
+        <section>
+          <section><h2>Vertical slide 1</h2></section>
+          <section>
+            <h2>Vertical slide 2</h2>
+            <p class="fragment">A fragment</p>
+          </section>
+        </section>
+      </div>
+    </div>
+    <script src="/vendor/reveal/reveal.js"></script>
+    <script>
+      Reveal.initialize({ width: 1920, height: 1080, center: false, hash: false });
+    </script>
+  </body>
+</html>

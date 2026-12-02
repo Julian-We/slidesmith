@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="100%" height="100%" viewBox="0 0 1449 588" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve" xmlns:affinity="https://www.affinity.studio/" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:1.5;">
+    <g transform="matrix(1,0,0,1,-322.410486,-950.464346)">
+        <g id="embryo">
+            <path d="M585.435,1432.014C585.435,1432.014 582.347,1497.597 565,1518C547.653,1538.403 483.735,1563.959 412,1459C340.265,1354.041 301.295,1272.003 337,1133.5C372.705,994.997 532,966 532,966C532,966 1061.667,948.833 1251,952C1390.415,954.332 1581.5,970 1668,985C1706.376,991.655 1769.333,1023.167 1770,1042C1770.667,1060.833 1709.518,1095.186 1672,1098C1572,1105.5 1265.333,1083.667 1170,1087C1144.497,1087.892 1132.815,1186.039 1088.5,1199C1050.461,1210.125 986.282,1208.884 930.789,1204.736C884.6,1201.359 843.955,1234.979 838.612,1280.981C825.141,1396.247 698.162,1496.068 585.435,1432.014Z" style="fill:rgb(218,215,215);stroke:black;stroke-width:2.29px;"/>
+            <path d="M803.403,1180C817.173,1205.264 825,1234.225 825,1265C825,1363.241 745.241,1443 647,1443C548.759,1443 469,1363.241 469,1265C469,1166.759 548.759,1087 647,1087C647.663,1087 648.325,1087.004 648.986,1087.011C649.323,1087.004 649.661,1087 650,1087L1042,1087C1067.664,1087 1088.5,1107.836 1088.5,1133.5C1088.5,1159.164 1067.664,1180 1042,1180L803.403,1180Z" style="fill:rgb(253,230,157);"/>
+            <g transform="matrix(1,0,0,1,8,-4)">
+                <circle cx="486" cy="1463" r="41" style="fill:none;stroke:black;stroke-width:2.71px;"/>
+            </g>
+            <g transform="matrix(0.512195,0,0,0.512195,245.073171,709.658537)">
+                <circle cx="486" cy="1463" r="41" style="fill:none;stroke:black;stroke-width:5.29px;"/>
+            </g>
+        </g>
+        <g id="PGCs">
+            <ellipse cx="792.5" cy="1082.5" rx="5.5" ry="4.5" style="fill:rgb(60,203,203);stroke:rgb(0,152,146);stroke-width:3.13px;"/>
+            <circle cx="822" cy="1079" r="8" style="fill:rgb(60,203,203);stroke:rgb(0,152,146);stroke-width:3.13px;"/>
+            <circle cx="766" cy="1079" r="8" style="fill:rgb(60,203,203);stroke:rgb(0,152,146);stroke-width:3.13px;"/>
+            <circle cx="790.5" cy="1068.5" r="3.5" style="fill:rgb(60,203,203);stroke:rgb(0,152,146);stroke-width:3.13px;"/>
+            <circle cx="814.5" cy="1071.5" r="6.5" style="fill:rgb(60,203,203);stroke:rgb(0,152,146);stroke-width:3.13px;"/>
+            <circle cx="772.5" cy="1071.5" r="6.5" style="fill:rgb(60,203,203);stroke:rgb(0,152,146);stroke-width:3.13px;"/>
+            <circle cx="801" cy="1075.5" r="7" style="fill:rgb(60,203,203);stroke:rgb(0,152,146);stroke-width:3.13px;"/>
+            <circle cx="782" cy="1079" r="8" style="fill:rgb(60,203,203);stroke:rgb(0,152,146);stroke-width:3.13px;"/>
+        </g>
+    </g>
+</svg>

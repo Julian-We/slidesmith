@@ -1,0 +1,51 @@
+{
+  "name": "slidesmith",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local browser-based editor for reveal.js presentations, running in Docker.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/deck-core",
+    "packages/svg-anim",
+    "packages/server",
+    "packages/editor"
+  ],
+  "scripts": {
+    "build": "npm run build -w @slidesmith/svg-anim && npm run build -w @slidesmith/server && npm run build -w @slidesmith/editor && node scripts/copy-vendor.mjs",
+    "build:vendor": "npm run build -w @slidesmith/svg-anim && node scripts/copy-vendor.mjs",
+    "dev": "npm run build:vendor && node scripts/dev.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "npm run build -w @slidesmith/svg-anim && playwright test",
+    "test:launcher": "bash tests/launcher/run.sh",
+    "typecheck": "tsc -p tsconfig.json && npm run typecheck --workspaces",
+    "lint": "eslint . && prettier --check . && npm run typecheck",
+    "lint:sh": "shellcheck bin/slidesmith install.sh tests/launcher/run.sh scripts/spike-ai.sh",
+    "format": "prettier --write .",
+    "docker:build": "docker build -t slidesmith:$npm_package_version .",
+    "spike:ai": "bash scripts/spike-ai.sh"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.2",
+    "@types/jsdom": "30.0.0",
+    "@types/node": "24.19.4",
+    "esbuild": "0.28.2",
+    "eslint": "10.16.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.0",
+    "jsdom": "31.0.1",
+    "katex": "0.19.1",
+    "moveable": "0.53.0",
+    "prettier": "3.10.1",
+    "reveal.js": "6.0.2",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}

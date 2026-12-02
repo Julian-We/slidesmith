@@ -1,0 +1,17 @@
+{
+  "name": "@slidesmith/server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "slidesmith backend: deck file API, static serving, AI endpoint, export.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "tsx watch src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.334",
+    "@fastify/static": "11.0.0",
+    "fastify": "5.12.8"
+  }
+}

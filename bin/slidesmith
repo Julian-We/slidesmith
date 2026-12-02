@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# slidesmith — open a reveal.js deck folder in the slidesmith editor (runs in Docker).
+#
+# Usage: slidesmith [options] <folder>
+#
+# Compatible with macOS's bash 3.2. Needs: docker, curl.
+set -euo pipefail
+
+CONTAINER_PORT=3000
+
+usage() {
+  cat <<'EOF'
+Usage: slidesmith [options] <folder>
+
+Opens <folder> in the slidesmith editor. The folder is created (after confirmation) if missing.
+
+Options:
+  -y, --yes       create the folder without asking
+      --no-open   do not open the browser (just print the URL)
+      --rebuild   rebuild the Docker image before starting
+  -h, --help      show this help
+
+Config: ${XDG_CONFIG_HOME:-~/.config}/slidesmith/
+  token           Claude subscription token from `claude setup-token` (chmod 600), optional
+  templates/      user slide templates (mounted read-only)
+EOF
+}
+
+die() {
+  echo "slidesmith: $*" >&2
+  exit 1
+}
+info() { echo "slidesmith: $*" >&2; }
+
+# Resolve this script's real location (it is usually symlinked into ~/.local/bin).
+resolve_self() {
+  local src="${BASH_SOURCE[0]}" dir
+  while [ -L "$src" ]; do
+    dir="$(cd -P "$(dirname "$src")" && pwd)"
+    src="$(readlink "$src")"
+    case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+  done
+  cd -P "$(dirname "$src")/.." && pwd
+}
+
+SLIDESMITH_HOME="$(resolve_self)"
+VERSION="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$SLIDESMITH_HOME/package.json" | head -n 1)"
+[ -n "$VERSION" ] || die "cannot read version from $SLIDESMITH_HOME/package.json"
+IMAGE="slidesmith:$VERSION"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/slidesmith"
+
+# ---- arguments ----
+ASSUME_YES=0
+OPEN_BROWSER=1
+REBUILD=0
+FOLDER=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -y | --yes) ASSUME_YES=1 ;;
+    --no-open) OPEN_BROWSER=0 ;;
+    --rebuild) REBUILD=1 ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*) die "unknown option: $1 (see --help)" ;;
+    *)
+      [ -z "$FOLDER" ] || die "only one folder can be given"
+      FOLDER="$1"
+      ;;
+  esac
+  shift
+done
+if [ -z "$FOLDER" ] && [ $# -gt 0 ]; then FOLDER="$1"; fi
+[ -n "$FOLDER" ] || {
+  usage >&2
+  exit 2
+}
+
+# ---- deck folder ----
+if [ -e "$FOLDER" ] && [ ! -d "$FOLDER" ]; then
+  die "$FOLDER exists but is not a folder"
+fi
+if [ ! -d "$FOLDER" ]; then
+  if [ "$ASSUME_YES" -ne 1 ]; then
+    [ -t 0 ] || die "$FOLDER does not exist (use --yes to create it)"
+    printf 'Folder %s does not exist. Create it? [y/N] ' "$FOLDER" >&2
+    read -r answer
+    case "$answer" in y | Y | yes | YES) ;; *) die "aborted" ;; esac
+  fi
+  mkdir -p "$FOLDER"
+fi
+DECK_DIR="$(cd "$FOLDER" && pwd -P)"
+
+# ---- docker + image ----
+command -v docker >/dev/null 2>&1 || die "docker is not installed"
+command -v curl >/dev/null 2>&1 || die "curl is not installed"
+docker info >/dev/null 2>&1 || die "Docker is not running (start Docker Desktop or the docker service)"
+
+if [ "$REBUILD" -eq 1 ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  info "building image $IMAGE (first run or new version; this takes a few minutes)…"
+  docker build --build-arg "SLIDESMITH_VERSION=$VERSION" -t "$IMAGE" "$SLIDESMITH_HOME" >&2
+fi
+
+# ---- config + token ----
+mkdir -p "$CONFIG_DIR/templates"
+chmod 700 "$CONFIG_DIR"
+
+TOKEN_FILE="$CONFIG_DIR/token"
+if [ -f "$TOKEN_FILE" ]; then
+  if [ "$(uname -s)" = "Darwin" ]; then
+    perms="$(stat -f '%Lp' "$TOKEN_FILE")"
+  else
+    perms="$(stat -c '%a' "$TOKEN_FILE")"
+  fi
+  case "$perms" in
+    600 | 400) ;;
+    *) info "warning: $TOKEN_FILE is readable by others (mode $perms); run: chmod 600 \"$TOKEN_FILE\"" ;;
+  esac
+  CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' <"$TOKEN_FILE")"
+  export CLAUDE_CODE_OAUTH_TOKEN
+fi
+if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+  info "no Claude token found at $TOKEN_FILE; AI features will be unavailable"
+fi
+
+# ---- container ----
+# One container per deck folder, named after a checksum of the path.
+NAME="slidesmith-$(printf '%s' "$DECK_DIR" | cksum | cut -d ' ' -f 1)"
+if [ -n "$(docker ps -q --filter "name=^${NAME}$")" ]; then
+  port="$(docker port "$NAME" "$CONTAINER_PORT/tcp" | head -n 1 | sed 's/.*://')"
+  die "this folder is already open at http://127.0.0.1:$port/"
+fi
+
+run_args=(
+  run --rm --detach
+  --name "$NAME"
+  --publish "127.0.0.1::$CONTAINER_PORT" # free port chosen by Docker, localhost only
+  --volume "$DECK_DIR:/deck"
+  --volume "$CONFIG_DIR/templates:/config/templates:ro"
+  --read-only
+  --tmpfs "/tmp:rw,mode=1777"
+  --cap-drop ALL
+  --security-opt no-new-privileges
+  --env "SLIDESMITH_HOST_DECK_PATH=$DECK_DIR"
+)
+# Passed by name only, so the token never appears in the process list.
+if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then run_args+=(--env CLAUDE_CODE_OAUTH_TOKEN); fi
+# On Linux, write files as the host user. Docker Desktop on macOS maps ownership itself.
+if [ "$(uname -s)" = "Linux" ]; then run_args+=(--user "$(id -u):$(id -g)"); fi
+
+cleanup() {
+  trap - EXIT INT TERM
+  if [ -n "$(docker ps -q --filter "name=^${NAME}$")" ]; then
+    info "stopping…"
+    docker stop --time 5 "$NAME" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+docker "${run_args[@]}" "$IMAGE" >/dev/null
+
+port="$(docker port "$NAME" "$CONTAINER_PORT/tcp" | head -n 1 | sed 's/.*://')"
+[ -n "$port" ] || die "could not determine the published port"
+URL="http://127.0.0.1:$port/"
+
+ready=0
+for _ in $(seq 1 60); do
+  if curl -fsS -o /dev/null "${URL}api/health" 2>/dev/null; then
+    ready=1
+    break
+  fi
+  if [ -z "$(docker ps -q --filter "name=^${NAME}$")" ]; then
+    die "the container exited during startup"
+  fi
+  sleep 0.5
+done
+[ "$ready" -eq 1 ] || die "the server did not become ready; see: docker logs $NAME"
+
+info "running at $URL (deck: $DECK_DIR). Press Ctrl+C to stop."
+if [ "$OPEN_BROWSER" -eq 1 ]; then
+  if [ "$(uname -s)" = "Darwin" ]; then
+    open "$URL"
+  elif command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$URL" >/dev/null 2>&1 || true
+  fi
+fi
+
+# Follow the server log until Ctrl+C (or until the container stops).
+docker logs --follow "$NAME" 2>&1 || true
