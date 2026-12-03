@@ -16,7 +16,11 @@
 import {
   cleanEditedHtml,
   closestSlide,
+  CUSTOM_CSS_PATH,
+  IMAGE_PLACEHOLDER_ATTR,
   findEditableBlocks,
+  isCodeBlock,
+  isMathBlock,
   findRevealAssets,
   getSlideAt,
   getSlidesContainer,
@@ -27,10 +31,16 @@ import {
   rewriteRevealAssets,
   serializeDeck,
   slidePath,
+  fragmentSteps,
+  readAnim,
+  runsOf,
 } from '@slidesmith/deck-core';
 import type Moveable from 'moveable';
 import type { DeckSession, SessionChange } from '../session/DeckSession';
 import { clientToCanvas } from './geometry';
+import { PLACEHOLDER_CSS } from './thumbnail';
+import { BADGE_CSS, FUTURE_ATTR, StepBadges } from './badges';
+import { hasRenderedMath, renderMath, renderRich } from './rich';
 import { SelectionController, type PreviewHost, type SelectionInfo } from './SelectionController';
 
 export const COMMIT_DELAY_MS = 1000;
@@ -60,14 +70,35 @@ interface RevealApi {
   getConfig(): { width?: number | string; height?: number | string };
 }
 
+/** `SlidesmithSvgAnim.editor` (packages/svg-anim/src/plugin.ts). */
+interface SvgAnimEditorApi {
+  runs(section: Element): { id: string; trigger: 'click' | 'entry' }[];
+  show(section: Element, lastRunId: string | null | undefined): void;
+  play(section: Element, runId: string): Promise<void>;
+  reset(section: Element): void;
+}
+
 type PreviewWindow = Window & {
   Reveal?: RevealApi;
   Moveable?: typeof Moveable;
+  SlidesmithSvgAnim?: { editor?: SvgAnimEditorApi };
   __slidesmithReady?: Promise<void>;
 };
 
-/** Runs inside the preview, right after reveal.js is loaded and before the deck initializes it. */
-const SHIM = `(function () {
+/** The runtime for decks that don't load it yet (preview only; Play and step previews). */
+const SVG_ANIM_URL = '/vendor/svg-anim/svg-anim.js';
+const PLAYING_CLASS = 'ss-playing';
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const READY_MESSAGE = 'slidesmith-preview-ready';
+
+/**
+ * Runs inside the preview, right after reveal.js is loaded and before the deck initializes it.
+ * Reports to the editor when reveal.js is ready (`token` identifies the rebuild). The editor
+ * doesn't wait for the iframe's `load` event: that waits for every image and font, and a request
+ * that never finishes (e.g. a file iCloud offloaded, read through Docker) would block it forever.
+ */
+const shim = (token: number) => `(function () {
   var R = window.Reveal;
   if (!R || typeof R.initialize !== 'function') return;
   var init = R.initialize.bind(R);
@@ -76,10 +107,14 @@ const SHIM = `(function () {
   R.initialize = function (config) {
     var options = Object.assign({}, config || {}, {
       hash: false, history: false, fragments: false, transition: 'none',
-      backgroundTransition: 'none', autoSlide: 0, touch: false, help: false, overview: false
+      backgroundTransition: 'none', autoSlide: 0, touch: false, help: false, overview: false,
+      svgAnim: Object.assign({}, (config && config.svgAnim) || {}, { manual: true })
     });
     var result = init(options);
-    Promise.resolve(result).then(function () { resolveReady(); });
+    Promise.resolve(result).then(function () {
+      resolveReady();
+      try { window.parent.postMessage({ type: '${READY_MESSAGE}', token: ${token} }, '*'); } catch (e) {}
+    });
     return result;
   };
 })();`;
@@ -91,6 +126,8 @@ const SHIM = `(function () {
 const ROTATE_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="-2 -2 28 28" fill="none" stroke-linecap="round" stroke-linejoin="round"><g stroke="#fff" stroke-width="5"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"/><path d="M20 3.5v5h-5"/></g><g stroke="#000" stroke-width="2"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"/><path d="M20 3.5v5h-5"/></g></svg>`;
 const ROTATE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(ROTATE_ICON)}") 12 12, grab`;
 
+const CUSTOM_CSS_URL = `/deck/${CUSTOM_CSS_PATH}`;
+
 const EDITOR_CSS = `
 [${SELECTABLE_ATTR}] { cursor: default; }
 [${SELECTABLE_ATTR}], [${SELECTABLE_ATTR}] * { -webkit-user-select: none; user-select: none; }
@@ -98,6 +135,14 @@ const EDITOR_CSS = `
 [${SELECTABLE_ATTR}]:hover { outline: 2px dashed rgba(37, 99, 235, 0.45); outline-offset: 2px; }
 [contenteditable="true"] { cursor: text; outline: none !important; box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.9); }
 .moveable-control-box { z-index: 3000 !important; }
+/* Template placeholders: the prompt is shown only here (custom.css may hide empty ones). */
+${PLACEHOLDER_CSS}
+${BADGE_CSS}
+html.${PLAYING_CLASS} [${FUTURE_ATTR}] { opacity: 0 !important; }
+html.${PLAYING_CLASS} .reveal .slides section .fragment { transition: opacity 0.4s ease; }
+html.${PLAYING_CLASS} .moveable-control-box { display: none !important; }
+svg[data-ss-svg] [data-ss-layer-hl] { outline: 3px solid rgba(124, 58, 237, 0.9); outline-offset: 2px; }
+svg[data-ss-svg] [data-ss-move-target] { cursor: move; outline: 3px dashed rgba(124, 58, 237, 0.9); outline-offset: 2px; }
 .moveable-control-box .moveable-rotation-control,
 .moveable-control-box.moveable-view-rotation-dragging,
 .moveable-control-box.moveable-view-rotation-dragging * { cursor: ${ROTATE_CURSOR} !important; }
@@ -118,11 +163,32 @@ export class PreviewController implements PreviewHost {
   private loadToken = 0;
   private unsubscribe: () => void;
   private state: PreviewState = { kind: 'loading' };
+  /** The deck changed while a rebuild was loading: rebuild again once it is ready. */
+  private staleWhileLoading = false;
+  /** A rebuild is waiting for reveal.js (also while the "did not start" error is shown). */
+  private loading = false;
   readonly selection: SelectionController;
   onState: (state: PreviewState) => void = () => {};
   onSelection: (info: SelectionInfo) => void = () => {};
   /** Image files dropped or pasted into the preview (canvas point for drops). */
   onImageFiles: (files: File[], at?: { x: number; y: number }) => void = () => {};
+  /** Open the image file picker (double-click on an image placeholder). */
+  onChooseImage: () => void = () => {};
+  /** Double-click / Enter on a code block (deck element). */
+  onEditCode: (pre: Element) => void = () => {};
+  /** Double-click / Enter on a math block (deck element). */
+  onEditMath: (el: Element) => void = () => {};
+  /** Bumped when theme/custom.css was saved, to reload it in the preview. */
+  private customCssRevision = 0;
+  readonly badges = new StepBadges(this);
+  private playToken = 0;
+  private playing: Element | null = null;
+  /** Dragging the target of a move step on the canvas (ends with `editMoveStep(null)`). */
+  private moveEdit: { stepId: string; end: () => void } | null = null;
+  /** The SVG state shown comes from a build-order step preview. */
+  private stepPreview = false;
+  /** Play slide started (true) or ended (false). */
+  onPlaying: (playing: boolean) => void = () => {};
 
   constructor(
     private readonly iframe: HTMLIFrameElement,
@@ -158,6 +224,19 @@ export class PreviewController implements PreviewHost {
     return { width: n(config.width, 960), height: n(config.height, 700) };
   }
 
+  /** `theme/custom.css` was saved: load it again in the preview (no rebuild). */
+  reloadCustomCss() {
+    this.customCssRevision++;
+    const doc = this.document();
+    if (!doc) return;
+    for (const link of Array.from(doc.querySelectorAll<HTMLLinkElement>('link[href]'))) {
+      const url = new URL(link.href, window.location.href);
+      if (url.pathname !== CUSTOM_CSS_URL) continue;
+      url.searchParams.set('ss-v', String(this.customCssRevision));
+      link.setAttribute('href', url.pathname + url.search);
+    }
+  }
+
   editingBlock(): HTMLElement | null {
     return this.editing;
   }
@@ -172,8 +251,17 @@ export class PreviewController implements PreviewHost {
   }
 
   private handleChange(change: SessionChange) {
+    if (change.kind !== 'text') this.stopPlaying();
+    // A rebuild copies the deck when it starts; edits made while it loads would patch the old
+    // iframe document and be lost, so they trigger one more rebuild instead.
+    if (this.loading && change.kind !== 'navigate' && change.kind !== 'text') {
+      if (change.kind === 'rebuild') void this.rebuild();
+      else this.staleWhileLoading = true;
+      return;
+    }
     switch (change.kind) {
       case 'text':
+        this.badges.update();
         return;
       case 'slide':
         this.patchSlide(change.path, change.focus);
@@ -218,6 +306,8 @@ export class PreviewController implements PreviewHost {
     this.editing = null;
     this.selection.detach();
     const token = ++this.loadToken;
+    this.staleWhileLoading = false;
+    this.loading = true;
     this.setState({ kind: 'loading' });
     this.idToDeck.clear();
 
@@ -247,46 +337,79 @@ export class PreviewController implements PreviewHost {
       const value = el.getAttribute(attr)!;
       if (/^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(value)) continue; // absolute, root-relative, fragment
       const url = new URL(value, `${window.location.origin}/deck/`);
+      if (url.pathname === CUSTOM_CSS_URL && this.customCssRevision) {
+        url.searchParams.set('ss-v', String(this.customCssRevision));
+      }
       el.setAttribute(attr, url.pathname + url.search + url.hash);
     }
     const core = revealCoreScript(assets);
     if (!core) {
+      this.loading = false;
       this.setState({
         kind: 'error',
         message: 'The deck does not load reveal.js with a <script> tag.',
       });
       return;
     }
-    const shim = copy.createElement('script');
-    shim.textContent = SHIM;
-    core.after(shim);
+    const shimScript = copy.createElement('script');
+    shimScript.textContent = shim(token);
+    core.after(shimScript);
     if (!this.session.getSnapshot().readOnly) {
       const moveable = copy.createElement('script');
       moveable.setAttribute('src', MOVEABLE_URL);
-      shim.after(moveable);
+      shimScript.after(moveable);
+    }
+    if (!this.session.getSnapshot().plugins.svgAnim) {
+      const runtime = copy.createElement('script');
+      runtime.setAttribute('src', SVG_ANIM_URL);
+      shimScript.after(runtime);
     }
 
-    const loaded = new Promise<void>((resolve) =>
-      this.iframe.addEventListener('load', () => resolve(), { once: true }),
-    );
+    const ready = this.waitForReady(token);
     this.iframe.srcdoc = serializeDeck(copy);
-    await loaded;
-    if (token !== this.loadToken) return;
-
-    const ready = this.window()?.__slidesmithReady;
-    const timeout = new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), READY_TIMEOUT_MS));
-    if (!ready || (await Promise.race([ready, timeout])) === 'timeout') {
-      if (token === this.loadToken) {
+    const slow = setTimeout(() => {
+      if (token === this.loadToken && this.state.kind === 'loading') {
         this.setState({ kind: 'error', message: 'reveal.js did not start in the preview.' });
       }
-      return;
-    }
-    if (token !== this.loadToken) return;
+    }, READY_TIMEOUT_MS);
+    const ok = await ready;
+    clearTimeout(slow);
+    if (!ok || token !== this.loadToken) return;
+    this.loading = false;
     this.installListeners();
     this.markSelectable();
     this.selection.attach();
     this.goTo(this.session.getSnapshot().currentPath);
+    renderRich(this.window(), this.document()?.querySelector('.reveal .slides') ?? null);
+    this.badges.update(this.currentDeckSlide());
     this.setState({ kind: 'ready' });
+    if (this.staleWhileLoading) {
+      this.staleWhileLoading = false;
+      void this.rebuild();
+    }
+  }
+
+  /**
+   * Resolves true when the preview of rebuild `token` reports that reveal.js is ready (even after
+   * the timeout error, which it then replaces), or false once a newer rebuild started.
+   */
+  private waitForReady(token: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const done = (ok: boolean) => {
+        window.removeEventListener('message', onMessage);
+        clearInterval(superseded);
+        resolve(ok);
+      };
+      const onMessage = (e: MessageEvent) => {
+        const data = e.data as { type?: unknown; token?: unknown } | null;
+        if (e.source !== this.iframe.contentWindow || data?.type !== READY_MESSAGE) return;
+        if (data.token === token) done(token === this.loadToken);
+      };
+      const superseded = setInterval(() => {
+        if (token !== this.loadToken) done(false);
+      }, 500);
+      window.addEventListener('message', onMessage);
+    });
   }
 
   previewOf(deckEl: Element): HTMLElement | null {
@@ -328,10 +451,13 @@ export class PreviewController implements PreviewHost {
     this.editing = null;
     previewSection.innerHTML = innerHtmlOf(deckSection);
     this.stamp(deckSection, previewSection);
+    showFragments(previewSection);
+    renderRich(this.window(), previewSection);
     this.markSelectable(deckSection);
     this.reveal?.sync();
     this.goTo(path);
     this.selection.refresh();
+    this.badges.update(deckSection);
     if (focus) {
       const target = this.previewOf(focus.element);
       if (target) this.startEditing(target, undefined, false, focus.at);
@@ -348,8 +474,10 @@ export class PreviewController implements PreviewHost {
         if (value === null) preview.removeAttribute(name);
         else if (preview.getAttribute(name) !== value) preview.setAttribute(name, value);
       }
+      if (preview.classList.contains('fragment')) preview.classList.add('visible');
     }
     this.selection.updateRect();
+    this.badges.update();
   }
 
   /** Re-render all slides after a structure change, without reloading reveal.js. */
@@ -366,13 +494,16 @@ export class PreviewController implements PreviewHost {
     try {
       previewContainer.innerHTML = innerHtmlOf(deckContainer);
       this.stamp(deckContainer, previewContainer);
+      showFragments(previewContainer);
     } catch {
       void this.rebuild();
       return;
     }
+    renderRich(this.window(), previewContainer);
     this.markSelectable();
     this.reveal.sync();
     this.goTo(path);
+    this.badges.update(this.currentDeckSlide());
   }
 
   goTo(path: number[]) {
@@ -397,8 +528,12 @@ export class PreviewController implements PreviewHost {
       const deckSlide = this.deckOf(e.currentSlide);
       const path = deckSlide && slidePath(deckSlide);
       if (path) this.session.setCurrentPath(path);
+      this.badges.update(deckSlide ?? null);
     });
-    reveal.on('resize', () => this.selection.updateRect());
+    reveal.on('resize', () => {
+      this.selection.updateRect();
+      this.badges.update();
+    });
 
     // mousedown, not pointerdown: Moveable's gesture library only treats events whose type
     // contains "mouse" as mouse drags when we hand it the press via dragStart().
@@ -444,6 +579,13 @@ export class PreviewController implements PreviewHost {
       const section = this.currentDeckSlide();
       const preview = section && this.previewOf(section);
       if (!files.length || !preview) return;
+      // Dropped onto an image placeholder: fill it.
+      const target = this.selection.positionableFor(e.target as Element);
+      if (target?.hasAttribute(IMAGE_PLACEHOLDER_ATTR)) {
+        this.selection.select([target]);
+        this.onImageFiles(files);
+        return;
+      }
       this.onImageFiles(files, clientToCanvas(preview, e.clientX, e.clientY, this.scale()));
     });
     doc.addEventListener('click', (e) => {
@@ -482,8 +624,18 @@ export class PreviewController implements PreviewHost {
     const target = e.target as Element;
     if (this.editing?.contains(target) || target.closest('.moveable-control-box')) return;
     const el = this.selection.positionableFor(target);
+    if (el?.hasAttribute(IMAGE_PLACEHOLDER_ATTR)) {
+      this.selection.select([el]);
+      this.onChooseImage();
+      return;
+    }
     const section = this.currentDeckSlide();
     if (!el || !section) return;
+    // `el` is the deck element (positionableFor maps preview → deck).
+    if (this.openSpecialEditor(el)) {
+      if (!this.selection.getSelected().includes(el)) this.selection.select([el]);
+      return;
+    }
     const blocks = findEditableBlocks(section).filter((b) => el === b || el.contains(b));
     const previews = blocks.map((b) => this.previewOf(b)).filter((p): p is HTMLElement => !!p);
     const block = previews.find((p) => p.contains(target)) ?? previews[0];
@@ -570,6 +722,12 @@ export class PreviewController implements PreviewHost {
   ) {
     if (this.session.getSnapshot().readOnly) return;
     if (this.editing && this.editing !== block) this.stopEditing();
+    // Rendered math goes back to its LaTeX source while the block is edited.
+    const deckBlock = this.deckOf(block);
+    if (deckBlock && hasRenderedMath(block)) {
+      block.innerHTML = innerHtmlOf(deckBlock);
+      this.stamp(deckBlock, block);
+    }
     this.editing = block;
     this.selection.setEditing(true);
     block.setAttribute('contenteditable', 'true');
@@ -601,8 +759,28 @@ export class PreviewController implements PreviewHost {
       block.removeAttribute('contenteditable');
       block.removeAttribute('spellcheck');
       block.ownerDocument.getSelection()?.removeAllRanges();
+      const win = this.window();
+      if (win) renderMath(win, block);
     }
     this.selection.setEditing(false);
+  }
+
+  openSpecialEditor(el: Element): boolean {
+    if (this.session.getSnapshot().readOnly) return false;
+    if (isCodeBlock(el)) {
+      this.onEditCode(el);
+      return true;
+    }
+    if (isMathBlock(el)) {
+      this.onEditMath(el);
+      return true;
+    }
+    return false;
+  }
+
+  gesture(active: boolean) {
+    if (active) this.badges.hide();
+    else this.badges.update();
   }
 
   private onEditingKey(e: KeyboardEvent) {
@@ -688,10 +866,238 @@ export class PreviewController implements PreviewHost {
     this.selection.editText(true);
   }
 
+  // ---- SVG animation previews ----
+
+  private svgAnim(): SvgAnimEditorApi | null {
+    return this.window()?.SlidesmithSvgAnim?.editor ?? null;
+  }
+
+  /**
+   * Show the slide as it looks after build step `step` (0 = before the first step; null = the
+   * authored markup): later fragments dimmed, SVG groups in their animated state.
+   */
+  showStep(section: Element | null, step: number | null) {
+    if (this.playing) return;
+    this.badges.showStep(section, step);
+    // The build order calls this with null after every change: only undo a step preview, never
+    // the state shown by the move-step drag or a run preview.
+    if (step === null && !this.stepPreview) return;
+    this.stepPreview = step !== null;
+    if (this.moveEdit) return;
+    const preview = section && this.previewOf(section);
+    const api = this.svgAnim();
+    if (!api) return;
+    for (const s of this.document()?.querySelectorAll('.reveal .slides section') ?? []) {
+      if (s !== preview) api.reset(s);
+    }
+    if (!section || !preview) return;
+    if (step === null) {
+      api.show(preview, undefined);
+      return;
+    }
+    const runs = api.runs(preview);
+    let last: string | null = runs[0]?.trigger === 'entry' ? runs[0].id : null;
+    fragmentSteps(section)
+      .slice(0, step)
+      .forEach((s) => {
+        for (const item of s.items) {
+          const id = item.element.getAttribute('data-svg-step');
+          if (id && runs.some((r) => r.id === id)) last = id;
+        }
+      });
+    api.show(preview, last);
+  }
+
+  /** Play one animation run (by its first step id) on the current slide, then reset. */
+  async previewRun(runId: string): Promise<void> {
+    const section = this.currentDeckSlide();
+    const preview = section && this.previewOf(section);
+    const api = this.svgAnim();
+    if (!section || !preview || !api) return;
+    this.stopPlaying();
+    const token = ++this.playToken;
+    const runs = api.runs(preview);
+    const i = runs.findIndex((r) => r.id === runId);
+    if (i === -1) return;
+    api.show(preview, i > 0 ? runs[i - 1]!.id : null);
+    await sleep(150);
+    if (token !== this.playToken) return;
+    await api.play(preview, runId);
+    await sleep(700);
+    if (token === this.playToken) api.show(preview, undefined);
+  }
+
+  /** Play the current slide's whole build sequence (fragments and SVG animations). */
+  async playSlide(): Promise<void> {
+    const section = this.currentDeckSlide();
+    const preview = section && this.previewOf(section);
+    const doc = this.document();
+    if (!section || !preview || !doc) return;
+    this.stopPlaying();
+    this.moveEdit?.end();
+    this.moveEdit = null;
+    this.stepPreview = false;
+    this.stopEditing();
+    this.selection.select([]);
+    const token = ++this.playToken;
+    const live = () => token === this.playToken;
+    this.playing = section;
+    this.onPlaying(true);
+    this.badges.hide();
+    doc.documentElement.classList.add(PLAYING_CLASS);
+    const api = this.svgAnim();
+    const runs = api?.runs(preview) ?? [];
+    this.badges.showStep(section, 0);
+    api?.show(preview, null);
+    await sleep(500);
+    if (runs[0]?.trigger === 'entry' && live()) await api?.play(preview, runs[0].id);
+    for (const [i, step] of fragmentSteps(section).entries()) {
+      await sleep(700);
+      if (!live()) return;
+      this.badges.showStep(section, i + 1);
+      const ids = step.items
+        .map((it) => it.element.getAttribute('data-svg-step'))
+        .filter((id): id is string => !!id && runs.some((r) => r.id === id));
+      await Promise.all([sleep(400), ...ids.map((id) => api!.play(preview, id))]);
+      if (!live()) return;
+    }
+    await sleep(1200);
+    if (live()) this.stopPlaying();
+  }
+
+  isPlaying(): boolean {
+    return this.playing !== null;
+  }
+
+  stopPlaying() {
+    if (!this.playing) return;
+    const section = this.playing;
+    this.playing = null;
+    this.playToken++;
+    this.document()?.documentElement.classList.remove(PLAYING_CLASS);
+    const preview = this.previewOf(section);
+    if (preview) this.svgAnim()?.reset(preview);
+    this.badges.showStep(null, null);
+    this.badges.update(this.currentDeckSlide());
+    this.onPlaying(false);
+  }
+
+  /**
+   * Let the user drag the target of a move step on the canvas: the slide shows the state after the
+   * step's run, and a drag adds the distance (root SVG units) to the step's `by`. Called again
+   * after every change (the slide's preview markup was replaced); null ends it.
+   */
+  editMoveStep(stepId: string | null) {
+    if (!stepId && !this.moveEdit) return;
+    this.moveEdit?.end();
+    this.moveEdit = null;
+    const section = this.currentDeckSlide();
+    const preview = section && this.previewOf(section);
+    const api = this.svgAnim();
+    const win = this.window();
+    if (!stepId || !section || !preview || !api || !win) return;
+    const { data } = readAnim(section);
+    const step = data.steps.find((s) => s.id === stepId);
+    const deckTarget = step
+      ? Array.from(section.querySelectorAll('[id]')).find((el) => el.id === step.target)
+      : undefined;
+    const target = deckTarget && (this.previewOf(deckTarget) as Element | null);
+    const svg = target?.closest('svg');
+    if (!step || step.type !== 'move' || !target || !svg || this.playing) return;
+    this.stepPreview = false;
+    const runs = api.runs(preview);
+    const run =
+      step.trigger === 'entry'
+        ? runs[0]?.id
+        : runsOf(data.steps).find((r) => r.steps.some((s) => s.id === stepId))?.steps[0]?.id;
+    api.show(preview, run ?? null);
+    target.setAttribute('data-ss-move-target', '');
+    const t = target as SVGGraphicsElement;
+
+    /** Client px → root SVG units, and root units → the target's parent units. */
+    const mapping = () => {
+      const s = svg as SVGSVGElement;
+      const rect = s.getBoundingClientRect();
+      const vb = s.viewBox.baseVal;
+      const k =
+        vb && vb.width > 0 && vb.height > 0
+          ? Math.min(rect.width / vb.width, rect.height / vb.height)
+          : 1;
+      const probe = s.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'g');
+      s.append(probe);
+      const rootCtm = (probe as SVGGElement).getCTM();
+      probe.remove();
+      const parentCtm = (t.parentElement as unknown as SVGGraphicsElement | null)?.getCTM?.();
+      // parent → root (linear part) = rootCtm⁻¹ · parentCtm; we need its inverse.
+      const toParent =
+        rootCtm && parentCtm ? parentCtm.inverse().multiply(rootCtm) : new DOMMatrix();
+      return { k, toParent };
+    };
+
+    const onDown = (e: MouseEvent) => {
+      if (e.button !== 0 || !target.contains(e.target as Node | null)) {
+        return;
+      }
+      e.stopPropagation();
+      e.preventDefault();
+      const { k, toParent } = mapping();
+      const start = { x: e.clientX, y: e.clientY };
+      let delta = { x: 0, y: 0 };
+      const onMove = (ev: MouseEvent) => {
+        delta = { x: (ev.clientX - start.x) / k, y: (ev.clientY - start.y) / k };
+        const px = toParent.a * delta.x + toParent.c * delta.y;
+        const py = toParent.b * delta.x + toParent.d * delta.y;
+        t.style.setProperty('translate', `${px}px ${py}px`);
+      };
+      const onUp = () => {
+        win.removeEventListener('mousemove', onMove, true);
+        win.removeEventListener('mouseup', onUp, true);
+        t.style.removeProperty('translate');
+        if (!t.getAttribute('style')) t.removeAttribute('style');
+        const dx = Math.round(delta.x);
+        const dy = Math.round(delta.y);
+        if (!dx && !dy) return;
+        const by = step.by ?? [0, 0];
+        this.session.updateAnimStep(section, stepId, { ...step, by: [by[0] + dx, by[1] + dy] });
+      };
+      win.addEventListener('mousemove', onMove, true);
+      win.addEventListener('mouseup', onUp, true);
+    };
+    win.addEventListener('mousedown', onDown, true);
+    this.moveEdit = {
+      stepId,
+      end: () => {
+        win.removeEventListener('mousedown', onDown, true);
+        target.removeAttribute('data-ss-move-target');
+        if (target.isConnected) api.show(preview, undefined);
+      },
+    };
+  }
+
+  /** Outline an SVG layer (deck element) in the preview; null clears it. */
+  highlightLayer(el: Element | null) {
+    const doc = this.document();
+    doc
+      ?.querySelectorAll('[data-ss-layer-hl]')
+      .forEach((e) => e.removeAttribute('data-ss-layer-hl'));
+    if (el) this.previewOf(el)?.setAttribute('data-ss-layer-hl', '');
+  }
+
   async addImages(files: File[], at?: { x: number; y: number }) {
     const section = this.currentDeckSlide();
     if (!section) return;
     this.stopEditing();
+    // With an image placeholder selected, the (first) image goes into it.
+    const selected = this.selection.getSelected();
+    const placeholder =
+      !at && selected.length === 1 && selected[0]!.hasAttribute(IMAGE_PLACEHOLDER_ATTR)
+        ? selected[0]!
+        : null;
+    if (placeholder && files[0]) {
+      const img = await this.session.fillImagePlaceholder(placeholder, files[0]);
+      if (img && this.currentDeckSlide() === section) this.selection.select([img]);
+      return;
+    }
     const added: Element[] = [];
     for (const [i, file] of files.entries()) {
       const offset = i * 40;
@@ -701,6 +1107,14 @@ export class PreviewController implements PreviewHost {
     }
     if (added.length && this.currentDeckSlide() === section) this.selection.select(added);
   }
+}
+
+/**
+ * The preview runs with fragments disabled: reveal.js marks every fragment `visible` once at
+ * start-up, so re-rendered markup needs the class again (otherwise fragments stay invisible).
+ */
+function showFragments(root: Element) {
+  root.querySelectorAll('.fragment').forEach((f) => f.classList.add('visible'));
 }
 
 function imageFiles(data: DataTransfer | null): File[] {

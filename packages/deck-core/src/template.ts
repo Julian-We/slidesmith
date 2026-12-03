@@ -1,3 +1,5 @@
+import { PLAIN_SLIDE_NUMBER_CSS } from './custom-css';
+
 /**
  * Starter deck for new folders. Plain reveal.js HTML that references the deck's own `lib/` copy of
  * reveal.js, so it opens offline from disk without slidesmith.
@@ -33,6 +35,7 @@ export function createStarterDeck({ title, theme = DEFAULT_THEME }: StarterDeckO
     <link rel="stylesheet" href="lib/reveal/reset.css">
     <link rel="stylesheet" href="lib/reveal/reveal.css">
     <link rel="stylesheet" href="lib/reveal/theme/${theme}.css" id="theme">
+    <link rel="stylesheet" href="lib/reveal/plugin/highlight/monokai.css">
     <link rel="stylesheet" href="theme/custom.css">
   </head>
   <body>
@@ -53,12 +56,18 @@ export function createStarterDeck({ title, theme = DEFAULT_THEME }: StarterDeckO
       </div>
     </div>
     <script src="lib/reveal/reveal.js"></script>
+    <script src="lib/reveal/plugin/highlight.js"></script>
+    <script src="lib/reveal/plugin/math.js"></script>
+    <script src="lib/reveal/plugin/notes.js"></script>
+    <script src="lib/svg-anim/svg-anim.js"></script>
     <script>
       Reveal.initialize({
         hash: true,
         width: ${CANVAS_WIDTH},
         height: ${CANVAS_HEIGHT},
         center: false,
+        katex: { local: 'lib/katex' },
+        plugins: [RevealHighlight, RevealMath.KaTeX, RevealNotes, SlidesmithSvgAnim],
       });
     </script>
   </body>
@@ -67,10 +76,17 @@ export function createStarterDeck({ title, theme = DEFAULT_THEME }: StarterDeckO
 }
 
 /** Initial `theme/custom.css` for new decks. */
-export const STARTER_CUSTOM_CSS = `/* Custom styles for this deck. slidesmith never overwrites this file. */
+export const STARTER_CUSTOM_CSS = `/* Custom styles for this deck. slidesmith only adds or removes the blocks marked
+   "slidesmith:" (Setup tab) and leaves everything else as it is. */
 
 /* reveal.js themes are sized for a 960×700 canvas; this deck uses 1920×1080. */
 :root {
   --r-main-font-size: 64px;
 }
-`;
+
+/* Template placeholders that were never filled stay invisible in the presentation. */
+[data-placeholder]:empty {
+  display: none;
+}
+
+${PLAIN_SLIDE_NUMBER_CSS}`;

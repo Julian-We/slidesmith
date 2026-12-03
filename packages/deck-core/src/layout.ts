@@ -4,6 +4,7 @@
  * `transform: rotate(Ndeg)` and stacking as `z-index`.
  */
 import { readStyleProps, writeStyleProps } from './style';
+import { chooseSvgPrefix, isInlineSvg, reprefixSvg, uniquifySvgDefs } from './svg-import';
 
 export interface Box {
   left: number;
@@ -40,7 +41,8 @@ export function positionableChildren(section: Element): Element[] {
   return Array.from(section.children).filter(
     (el) =>
       !NOT_POSITIONABLE.has(el.localName) &&
-      !(el.localName === 'aside' && el.classList.contains('notes')),
+      !(el.localName === 'aside' && el.classList.contains('notes')) &&
+      !el.hasAttribute('data-svg-step'),
   );
 }
 
@@ -198,6 +200,33 @@ export function changeZOrder(section: Element, targets: Element[], op: ZOrderOp)
   return true;
 }
 
+/**
+ * Set the stacking order of a slide's positioned children: `bottomToTop` lists them from the
+ * back to the front (z-index 1…n). Elements not listed keep their place below the listed ones.
+ */
+export function setZOrder(section: Element, bottomToTop: Element[]): boolean {
+  const current = paintOrder(section);
+  const listed = new Set(bottomToTop);
+  const next = [
+    ...current.filter((e) => !listed.has(e)),
+    ...bottomToTop.filter((e) => current.includes(e)),
+  ];
+  if (
+    next.every((e, i) => e === current[i]) &&
+    next.every((e) => readStyleProps(e, ['z-index'])['z-index'] !== undefined)
+  ) {
+    return false;
+  }
+  let changed = false;
+  next.forEach((el, i) => {
+    if (zOf(el) !== i + 1 || readStyleProps(el, ['z-index'])['z-index'] === undefined) {
+      writeStyleProps(el, { 'z-index': String(i + 1) });
+      changed = true;
+    }
+  });
+  return changed;
+}
+
 // ---- duplicating ----
 
 /** A document-unique id based on `id` (`title` → `title-2`, `title-2` → `title-3`). */
@@ -217,8 +246,16 @@ export function uniqueId(
  * Give every `id` inside `root` (including root) a new unique id. With `dataIdScope`, `data-id`
  * values that already exist in that scope are renamed too (duplicating on the same slide).
  */
-export function renameIds(root: Element, doc: Document, dataIdScope?: Element): void {
-  const els = [root, ...Array.from(root.querySelectorAll('*'))];
+export function renameIds(
+  root: Element,
+  doc: Document,
+  dataIdScope?: Element,
+  options: { keepSvgIds?: boolean } = {},
+): void {
+  // Ids inside inline SVGs keep their prefix on duplicated slides (cross-slide animation).
+  const els = [root, ...Array.from(root.querySelectorAll('*'))].filter(
+    (el) => !options.keepSvgIds || !el.closest('svg[data-ss-svg]'),
+  );
   const used = new Set<string>();
   for (const el of els) {
     const id = el.getAttribute('id');
@@ -247,8 +284,15 @@ export const DUPLICATE_OFFSET = 40;
 export function duplicateElement(el: Element): Element {
   const doc = el.ownerDocument;
   const copy = el.cloneNode(true) as Element;
-  renameIds(copy, doc, el.closest('section') ?? undefined);
+  const slide = el.closest('section');
+  if (isInlineSvg(copy) && slide) {
+    // A second copy on the same slide: a new prefix for all of its ids.
+    reprefixSvg(copy, chooseSvgPrefix(doc, slide, null));
+  } else renameIds(copy, doc, slide ?? undefined);
   el.after(copy);
+  for (const svg of [copy, ...Array.from(copy.querySelectorAll('svg[data-ss-svg]'))]) {
+    if (isInlineSvg(svg)) uniquifySvgDefs(svg, doc);
+  }
   if (isPositioned(copy)) {
     const b = readBox(copy);
     if (b.left !== null && b.top !== null && b.width !== null) {

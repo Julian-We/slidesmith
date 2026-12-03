@@ -310,7 +310,7 @@ test('text box, duplicate, delete, z-order, rotation and multi-select align', as
     .toBe('rotate(15deg)');
 
   // Send the copy to the back: z-index 1, everything else above it.
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByRole('button', { name: 'Send to back' }).click();
   await expect.poll(() => styleOf(deck.read(), '#one > p:last-of-type')['z-index']).toBe('1');
   // DOM order is unchanged.
   expect(saved(deck.read(), '#one > p').at(-1)!.textContent).toBe('Boxed');
@@ -327,7 +327,9 @@ test('text box, duplicate, delete, z-order, rotation and multi-select align', as
   await preview(page)
     .locator('#one > ul')
     .click({ modifiers: ['Shift'] });
-  await expect(page.getByRole('toolbar', { name: 'Selection' })).toContainText('2 elements');
+  await expect(page.getByRole('complementary', { name: 'Inspector' })).toContainText(
+    '2 elements selected',
+  );
   await page.getByRole('button', { name: 'Align left' }).click();
   await expect
     .poll(() => {
@@ -481,30 +483,32 @@ test('sidebar: add, add vertical, duplicate, drag into and out of a stack, delet
 }) => {
   const deck = await open(page, startDeck);
   const rows = slideRows(page);
+  // A slide's heading, or its placeholder prompt for an unfilled template slide.
+  const name = (s: Element) =>
+    s.querySelector('h2')?.textContent || s.querySelector('h2')?.getAttribute('data-placeholder');
   const order = () =>
     saved(deck.read(), '.slides > section').map((s) =>
       s.querySelector(':scope > section')
-        ? `[${Array.from(s.querySelectorAll(':scope > section'))
-            .map((v) => v.querySelector('h2')?.textContent)
-            .join(',')}]`
-        : s.querySelector('h2')?.textContent,
+        ? `[${Array.from(s.querySelectorAll(':scope > section')).map(name).join(',')}]`
+        : name(s),
     );
   const menu = async (n: number, item: string) => {
     await page.getByRole('button', { name: `Slide ${n} actions` }).click();
     await page.getByRole('menuitem', { name: item }).click();
+    if (item.startsWith('Add')) {
+      await page.getByRole('dialog').getByRole('button', { name: 'Title + bullets' }).click();
+    }
   };
 
   await menu(1, 'Add slide after');
-  await expect.poll(order).toEqual(['Layout', 'New slide', 'Second', 'Third']);
-  await expect(rows).toHaveText([/1\s*Layout/, /2\s*New slide/, /3\s*Second/, /4\s*Third/]);
+  await expect.poll(order).toEqual(['Layout', 'Title', 'Second', 'Third']);
+  await expect(rows).toHaveText([/1\s*Layout/, /2\s*\(Title\)/, /3\s*Second/, /4\s*Third/]);
 
   await menu(3, 'Add vertical slide below');
-  await expect.poll(order).toEqual(['Layout', 'New slide', '[Second,New slide]', 'Third']);
+  await expect.poll(order).toEqual(['Layout', 'Title', '[Second,Title]', 'Third']);
 
   await menu(1, 'Duplicate');
-  await expect
-    .poll(order)
-    .toEqual(['Layout', 'Layout', 'New slide', '[Second,New slide]', 'Third']);
+  await expect.poll(order).toEqual(['Layout', 'Layout', 'Title', '[Second,Title]', 'Third']);
   // Duplicated ids are renamed.
   expect(saved(deck.read(), '#one-2')).toHaveLength(1);
 
@@ -519,7 +523,7 @@ test('sidebar: add, add vertical, duplicate, drag into and out of a stack, delet
   await page.mouse.move(t.x + 80, target.y + target.height * 0.25, { steps: 5 });
   await expect(page.getByTestId('drop-line')).toBeVisible();
   await page.mouse.up();
-  await expect.poll(order).toEqual(['Layout', 'Layout', 'New slide', '[Second,Third,New slide]']);
+  await expect.poll(order).toEqual(['Layout', 'Layout', 'Title', '[Second,Third,Title]']);
 
   // Drag it back out to the very top as a horizontal slide.
   const third2 = rows.filter({ hasText: 'Third' });
@@ -530,21 +534,17 @@ test('sidebar: add, add vertical, duplicate, drag into and out of a stack, delet
   await page.mouse.move(t2.x + 55, t2.y, { steps: 3 });
   await page.mouse.move(t2.x + 40, first.y + 2, { steps: 5 });
   await page.mouse.up();
-  await expect
-    .poll(order)
-    .toEqual(['Third', 'Layout', 'Layout', 'New slide', '[Second,New slide]']);
+  await expect.poll(order).toEqual(['Third', 'Layout', 'Layout', 'Title', '[Second,Title]']);
 
   // Keyboard: Delete removes the focused slide.
   await rows.nth(0).focus();
   await page.keyboard.press('Delete');
-  await expect.poll(order).toEqual(['Layout', 'Layout', 'New slide', '[Second,New slide]']);
+  await expect.poll(order).toEqual(['Layout', 'Layout', 'Title', '[Second,Title]']);
 
   // Undo walks back through every step.
   const undo = page.getByRole('button', { name: 'Undo' });
   await undo.click();
-  await expect
-    .poll(order)
-    .toEqual(['Third', 'Layout', 'Layout', 'New slide', '[Second,New slide]']);
+  await expect.poll(order).toEqual(['Third', 'Layout', 'Layout', 'Title', '[Second,Title]']);
   await undo.click();
   await undo.click();
   await undo.click();

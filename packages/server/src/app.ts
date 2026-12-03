@@ -9,10 +9,13 @@ import {
   DeckError,
   ensureLib,
   isFolderEmpty,
+  readCustomCss,
   readDeckSource,
   saveAsset,
+  writeCustomCss,
   writeDeckSource,
 } from './deck-files';
+import { deleteTemplate, listTemplates, saveTemplate } from './template-files';
 
 export interface DeckStatus {
   /** Path shown to the user (the host folder when started by the launcher). */
@@ -65,6 +68,8 @@ function sendDeckError(reply: FastifyReply, err: unknown) {
       'no-deck': 404,
       'unsafe-path': 403,
       'bad-asset': 400,
+      'bad-template': 400,
+      'not-found': 404,
     }[err.code];
     const extra = 'version' in err ? { version: (err as { version: unknown }).version } : {};
     return reply.code(status).send({ error: err.code, message: err.message, ...extra });
@@ -164,6 +169,71 @@ export async function buildApp(config: Config, opts: { logger?: boolean } = {}) 
       }
     },
   );
+
+  app.get('/api/deck/custom-css', async () => readCustomCss(config));
+
+  app.put<{ Body: { css: string; baseVersion: string | null; force?: boolean } }>(
+    '/api/deck/custom-css',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['css', 'baseVersion'],
+          additionalProperties: false,
+          properties: {
+            css: { type: 'string' },
+            baseVersion: { type: ['string', 'null'] },
+            force: { type: 'boolean' },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { css, baseVersion, force } = request.body;
+      try {
+        return await writeCustomCss(config, css, baseVersion, force ?? false);
+      } catch (err) {
+        return sendDeckError(reply, err);
+      }
+    },
+  );
+
+  app.get('/api/templates', async () => listTemplates(config));
+
+  app.post<{ Body: { name: string; html: string; overwrite?: boolean } }>(
+    '/api/templates',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['name', 'html'],
+          additionalProperties: false,
+          properties: {
+            name: { type: 'string', minLength: 1, maxLength: 200 },
+            html: { type: 'string', minLength: 1 },
+            overwrite: { type: 'boolean' },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { name, html, overwrite } = request.body;
+      try {
+        return reply.code(201).send(await saveTemplate(config, name, html, overwrite ?? false));
+      } catch (err) {
+        return sendDeckError(reply, err);
+      }
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>('/api/templates/:id', async (request, reply) => {
+    try {
+      await deleteTemplate(config, request.params.id);
+      return reply.code(204).send();
+    } catch (err) {
+      return sendDeckError(reply, err);
+    }
+  });
 
   app.get('/api/deck/version', async () => {
     const source = await readDeckSource(config);

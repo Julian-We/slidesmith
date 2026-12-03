@@ -8,6 +8,7 @@ repo="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 work="$(mktemp -d)"
 deck="$work/new deck" # space in the path on purpose
 log="$work/launcher.log"
+config="$work/config" # own XDG_CONFIG_HOME: never touches the real ~/.config/slidesmith
 pass=0
 fail=0
 
@@ -53,7 +54,7 @@ else
   bad "checksum did not change for a source edit/rename"
 fi
 
-"$repo/bin/slidesmith" --yes --no-open "$deck" >"$log" 2>&1 &
+XDG_CONFIG_HOME="$config" "$repo/bin/slidesmith" --yes --no-open "$deck" >"$log" 2>&1 &
 launcher_pid=$!
 
 url=""
@@ -128,12 +129,38 @@ else
   ok "foreign Host header rejected"
 fi
 
-name="$(docker ps --format '{{.Names}}' --filter 'name=^slidesmith-' | head -n 1)"
+# This test's container: the one publishing our port (other slidesmith containers may be running).
+port="$(echo "$url" | sed -n 's|.*:\([0-9][0-9]*\)/.*|\1|p')"
+name="$(docker ps --format '{{.Names}} {{.Ports}}' | awk -v p=":$port->" 'index($0, p) { print $1; exit }')"
+if [ -z "$name" ]; then
+  echo "no container publishes port $port"
+  exit 1
+fi
+
+# "Save as template" writes into the mounted config folder.
+tpl='{"name":"Launcher probe","html":"<section data-template-name=\"Launcher probe\"><h2>Hi</h2></section>"}'
+if curl -fsS -o /dev/null -X POST -H 'content-type: application/json' -d "$tpl" "${url}api/templates" &&
+  [ -f "$config/slidesmith/templates/Launcher probe.html" ]; then
+  ok "templates are saved into the host config folder"
+else
+  bad "template was not written to $config/slidesmith/templates"
+fi
+if curl -fsS "${url}api/templates" | grep -q 'Launcher probe'; then
+  ok "saved template is listed"
+else
+  bad "saved template is not listed"
+fi
+if docker exec "$name" sh -c 'touch /config/x' 2>/dev/null; then
+  bad "container can write to /config outside templates/"
+else
+  ok "container can't write to /config outside templates/"
+fi
 docker exec "$name" sh -c 'echo probe > /deck/ownership-probe.txt'
 owner_of() { if [ "$(uname -s)" = "Darwin" ]; then stat -f '%u' "$1"; else stat -c '%u' "$1"; fi; }
 wrong=""
-for f in ownership-probe.txt index.html lib/reveal/reveal.js theme/custom.css assets; do
-  [ "$(owner_of "$deck/$f")" = "$(id -u)" ] || wrong="$wrong $f"
+for f in "$deck/ownership-probe.txt" "$deck/index.html" "$deck/lib/reveal/reveal.js" \
+  "$deck/theme/custom.css" "$deck/assets" "$config/slidesmith/templates/Launcher probe.html"; do
+  [ "$(owner_of "$f")" = "$(id -u)" ] || wrong="$wrong $f"
 done
 if [ -z "$wrong" ]; then
   ok "files written in the container are owned by the host user"

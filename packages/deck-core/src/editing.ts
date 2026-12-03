@@ -5,6 +5,8 @@
  * edited and turn the edited markup back into clean HTML for the saved deck.
  */
 
+import { isMathBlock } from './math';
+
 /** Elements that can hold editable text. */
 export const TEXT_BLOCK_SELECTOR =
   'h1, h2, h3, h4, h5, h6, p, li, blockquote, td, th, figcaption, dt, dd, div';
@@ -32,7 +34,14 @@ export function findEditableBlocks(section: Element): Element[] {
     if (excluded && section.contains(excluded)) continue;
     if (el.matches(EXCLUDED_ANCESTOR_SELECTOR)) continue;
     if (el.querySelector(BLOCK_DESCENDANT_SELECTOR)) continue;
-    if (el.localName === 'div' && !(el.textContent ?? '').trim()) continue;
+    if (isMathBlock(el)) continue; // edited in the math dialog
+    // Empty divs are layout boxes, unless they are text placeholders from a template.
+    if (
+      el.localName === 'div' &&
+      !(el.textContent ?? '').trim() &&
+      !el.hasAttribute('data-placeholder')
+    )
+      continue;
     result.push(el);
   }
   return result;

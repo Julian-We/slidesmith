@@ -1,8 +1,10 @@
 /**
- * All file system writes of the server. Everything stays inside the deck folder:
- * - paths are resolved and checked against the deck folder,
+ * All file system writes of the server. Everything stays inside the deck folder (and the user
+ * templates folder, see template-files.ts):
+ * - paths are resolved and checked against the folder,
  * - no write goes through a symbolic link (a link could point outside the folder),
- * - existing files are never overwritten, except `index.html` through a version-checked save.
+ * - existing files are never overwritten, except `index.html` and `theme/custom.css` through a
+ *   version-checked save.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -19,12 +21,19 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { createStarterDeck, STARTER_CUSTOM_CSS } from '@slidesmith/deck-core';
+import { createStarterDeck, CUSTOM_CSS_PATH, STARTER_CUSTOM_CSS } from '@slidesmith/deck-core';
 import type { Config } from './config';
 
 export class DeckError extends Error {
   constructor(
-    readonly code: 'conflict' | 'exists' | 'no-deck' | 'unsafe-path' | 'bad-asset',
+    readonly code:
+      | 'conflict'
+      | 'exists'
+      | 'no-deck'
+      | 'unsafe-path'
+      | 'bad-asset'
+      | 'bad-template'
+      | 'not-found',
     message: string,
   ) {
     super(message);
@@ -42,11 +51,16 @@ export function versionOf(bytes: Buffer | string): string {
 }
 
 /** Resolve `rel` inside the deck folder and refuse paths that leave it or pass through links. */
-export async function deckPath(config: Config, rel: string): Promise<string> {
-  const root = resolve(config.deckDir);
+export function deckPath(config: Config, rel: string): Promise<string> {
+  return resolveInside(config.deckDir, rel);
+}
+
+/** Resolve `rel` inside `rootDir` and refuse paths that leave it or pass through links. */
+export async function resolveInside(rootDir: string, rel: string): Promise<string> {
+  const root = resolve(rootDir);
   const target = resolve(root, rel);
   if (target !== root && !target.startsWith(root + sep)) {
-    throw new DeckError('unsafe-path', `Path leaves the deck folder: ${rel}`);
+    throw new DeckError('unsafe-path', `Path leaves the folder: ${rel}`);
   }
   let current = root;
   for (const part of relative(root, target).split(sep).filter(Boolean)) {
@@ -63,7 +77,7 @@ export async function deckPath(config: Config, rel: string): Promise<string> {
   return target;
 }
 
-async function exists(path: string): Promise<boolean> {
+export async function exists(path: string): Promise<boolean> {
   try {
     await lstat(path);
     return true;
@@ -72,26 +86,43 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-export async function readDeckSource(config: Config): Promise<DeckSource | null> {
+/** A deck file's text and version, or null if it doesn't exist. */
+async function readVersioned(
+  config: Config,
+  rel: string,
+): Promise<{ text: string; version: string } | null> {
   try {
-    const bytes = await readFile(join(config.deckDir, 'index.html'));
-    return { html: bytes.toString('utf8'), version: versionOf(bytes) };
+    const bytes = await readFile(join(config.deckDir, rel));
+    return { text: bytes.toString('utf8'), version: versionOf(bytes) };
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw err;
   }
 }
 
+export async function readDeckSource(config: Config): Promise<DeckSource | null> {
+  const file = await readVersioned(config, 'index.html');
+  return file && { html: file.text, version: file.version };
+}
+
+/** `theme/custom.css` (null css/version if the file doesn't exist yet). */
+export async function readCustomCss(
+  config: Config,
+): Promise<{ css: string | null; version: string | null }> {
+  const file = await readVersioned(config, CUSTOM_CSS_PATH);
+  return { css: file?.text ?? null, version: file?.version ?? null };
+}
+
 // Saves are serialized so the version check and the write cannot interleave.
 let writeQueue: Promise<unknown> = Promise.resolve();
-function serialized<T>(fn: () => Promise<T>): Promise<T> {
+export function serialized<T>(fn: () => Promise<T>): Promise<T> {
   const run = writeQueue.then(fn, fn);
   writeQueue = run.catch(() => undefined);
   return run;
 }
 
 /** Write a file atomically: temp file in the same folder, then rename over the target. */
-async function atomicWrite(target: string, data: string): Promise<void> {
+export async function atomicWrite(target: string, data: string): Promise<void> {
   const tmp = join(dirname(target), `.${randomBytes(6).toString('hex')}.slidesmith-tmp`);
   try {
     await writeFile(tmp, data, { flag: 'wx' });
@@ -127,6 +158,28 @@ export function writeDeckSource(
     }
     await atomicWrite(target, html);
     return { version: versionOf(html) };
+  });
+}
+
+/** Save `theme/custom.css` (created with `theme/` if missing) with the same version check. */
+export function writeCustomCss(
+  config: Config,
+  css: string,
+  baseVersion: string | null,
+  force = false,
+): Promise<{ version: string }> {
+  return serialized(async () => {
+    await mkdir(await deckPath(config, 'theme'), { recursive: true });
+    const target = await deckPath(config, CUSTOM_CSS_PATH);
+    const current = await readVersioned(config, CUSTOM_CSS_PATH);
+    if (!force && (current?.version ?? null) !== baseVersion) {
+      throw Object.assign(
+        new DeckError('conflict', `${CUSTOM_CSS_PATH} changed outside slidesmith`),
+        { version: current?.version ?? null },
+      );
+    }
+    await atomicWrite(target, css);
+    return { version: versionOf(css) };
   });
 }
 

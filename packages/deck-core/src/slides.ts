@@ -46,6 +46,14 @@ export function closestSlide(node: Node): Element | null {
   return null;
 }
 
+/** The text of the slide's first heading (whitespace collapsed), or ''. */
+export function slideHeading(section: Element, maxLength = 60): string {
+  const text = (section.querySelector('h1, h2, h3, h4, h5, h6')?.textContent ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1).trimEnd()}…` : text;
+}
+
 /** Short human-readable title: first heading, else the first text, truncated. */
 export function slideTitle(section: Element, maxLength = 60): string {
   const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();

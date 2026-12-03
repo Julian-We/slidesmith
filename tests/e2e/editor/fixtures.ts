@@ -14,6 +14,8 @@ export const repo = fileURLToPath(new URL('../../../', import.meta.url));
 export interface DeckServer {
   url: string;
   dir: string;
+  /** The user templates folder of this server (empty at start). */
+  templatesDir: string;
   read(path?: string): string;
   write(path: string, content: string): void;
 }
@@ -23,6 +25,8 @@ interface StartOptions {
   files?: Record<string, string>;
   /** Copy the vendored runtime into lib/ (like a deck created by slidesmith). */
   withLib?: boolean;
+  /** Use this user templates folder (to share one between two servers). */
+  templatesDir?: string;
 }
 
 export const test = base.extend<{
@@ -44,16 +48,27 @@ export const test = base.extend<{
   startDeck: async ({}, use) => {
     const procs: ChildProcess[] = [];
     const dirs: string[] = [];
-    await use(async ({ files = {}, withLib = false } = {}) => {
+    await use(async ({ files = {}, withLib = false, templatesDir: sharedTemplates } = {}) => {
       const dir = mkdtempSync(join(tmpdir(), 'slidesmith-e2e-'));
       dirs.push(dir);
+      let templatesDir = sharedTemplates;
+      if (!templatesDir) {
+        templatesDir = mkdtempSync(join(tmpdir(), 'slidesmith-e2e-templates-'));
+        dirs.push(templatesDir);
+      }
       for (const [path, content] of Object.entries(files)) {
         mkdirSync(dirname(join(dir, path)), { recursive: true });
         writeFileSync(join(dir, path), content);
       }
       if (withLib) cpSync(join(repo, 'build/vendor'), join(dir, 'lib'), { recursive: true });
       const proc = spawn('node', [join(repo, 'packages/server/dist/main.js')], {
-        env: { ...process.env, PORT: '0', HOST: '127.0.0.1', SLIDESMITH_DECK_DIR: dir },
+        env: {
+          ...process.env,
+          PORT: '0',
+          HOST: '127.0.0.1',
+          SLIDESMITH_DECK_DIR: dir,
+          SLIDESMITH_TEMPLATES_DIR: templatesDir,
+        },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       procs.push(proc);
@@ -73,6 +88,7 @@ export const test = base.extend<{
       return {
         url,
         dir,
+        templatesDir,
         read: (path = 'index.html') => readFileSync(join(dir, path), 'utf8'),
         write: (path, content) => writeFileSync(join(dir, path), content),
       };

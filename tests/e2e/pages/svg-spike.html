@@ -1,0 +1,170 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Spike: shared SVG ids across slides, native fragments on groups, glow</title>
+    <link rel="stylesheet" href="/node_modules/reveal.js/dist/reveal.css" />
+    <link rel="stylesheet" href="/node_modules/reveal.js/dist/theme/white.css" />
+  </head>
+  <body>
+    <div class="reveal">
+      <div class="slides">
+        <!-- The same SVG twice (ids shared): slide 2 must render its gradient, clip and marker. -->
+        <section>
+          <svg
+            class="shared"
+            viewBox="0 0 400 200"
+            style="position: absolute; left: 0; top: 0; width: 400px; height: 200px"
+          >
+            <defs>
+              <linearGradient id="svg1-grad">
+                <stop offset="0" stop-color="rgb(255,0,0)" />
+                <stop offset="1" stop-color="rgb(255,0,0)" />
+              </linearGradient>
+              <clipPath id="svg1-clip"><rect x="200" y="0" width="100" height="100" /></clipPath>
+              <marker
+                id="svg1-mark"
+                markerWidth="40"
+                markerHeight="40"
+                refX="20"
+                refY="20"
+                markerUnits="userSpaceOnUse"
+              >
+                <rect width="40" height="40" fill="rgb(0,0,255)" />
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="100" height="100" fill="url(#svg1-grad)" />
+            <rect
+              x="200"
+              y="0"
+              width="200"
+              height="200"
+              fill="rgb(0,160,0)"
+              clip-path="url(#svg1-clip)"
+            />
+            <path d="M 60 160 L 160 160" stroke="black" marker-end="url(#svg1-mark)" />
+          </svg>
+        </section>
+        <section>
+          <svg
+            class="shared"
+            viewBox="0 0 400 200"
+            style="position: absolute; left: 0; top: 0; width: 400px; height: 200px"
+          >
+            <defs>
+              <linearGradient id="svg1-grad">
+                <stop offset="0" stop-color="rgb(255,0,0)" />
+                <stop offset="1" stop-color="rgb(255,0,0)" />
+              </linearGradient>
+              <clipPath id="svg1-clip"><rect x="200" y="0" width="100" height="100" /></clipPath>
+              <marker
+                id="svg1-mark"
+                markerWidth="40"
+                markerHeight="40"
+                refX="20"
+                refY="20"
+                markerUnits="userSpaceOnUse"
+              >
+                <rect width="40" height="40" fill="rgb(0,0,255)" />
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="100" height="100" fill="url(#svg1-grad)" />
+            <rect
+              x="200"
+              y="0"
+              width="200"
+              height="200"
+              fill="rgb(0,160,0)"
+              clip-path="url(#svg1-clip)"
+            />
+            <path d="M 60 160 L 160 160" stroke="black" marker-end="url(#svg1-mark)" />
+          </svg>
+        </section>
+        <!-- A native fragment on a transformed group; a glow on a group. -->
+        <section>
+          <svg
+            viewBox="0 0 400 200"
+            style="position: absolute; left: 0; top: 0; width: 400px; height: 200px"
+          >
+            <g id="moved" class="fragment" transform="translate(100,50)">
+              <rect width="50" height="50" fill="rgb(0,0,0)" />
+            </g>
+            <defs>
+              <filter id="ss-glow-1" x="-50%" y="-50%" width="200%" height="200%">
+                <feMorphology in="SourceAlpha" operator="dilate" radius="2" result="d" />
+                <feGaussianBlur in="d" stdDeviation="4" result="b" />
+                <feFlood id="ss-flood-1" flood-color="rgb(255,0,0)" flood-opacity="0" />
+                <feComposite in2="b" operator="in" result="g" />
+                <feMerge>
+                  <feMergeNode in="g" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+            <g id="glow2" filter="url(#ss-glow-1)">
+              <rect x="250" y="120" width="50" height="50" fill="rgb(0,0,0)" />
+            </g>
+          </svg>
+        </section>
+        <section><h2>Filler 0</h2></section>
+        <section><h2>Filler 1</h2></section>
+        <section><h2>Filler 2</h2></section>
+        <section><h2>Filler 3</h2></section>
+        <!-- Far copy: referenced definitions need per-copy ids (the first copy is display:none). -->
+        <section>
+          <svg
+            class="shared"
+            viewBox="0 0 400 200"
+            style="position: absolute; left: 0; top: 0; width: 400px; height: 200px"
+          >
+            <defs>
+              <linearGradient id="svg1-grad--c2">
+                <stop offset="0" stop-color="rgb(255,0,0)" />
+                <stop offset="1" stop-color="rgb(255,0,0)" />
+              </linearGradient>
+              <clipPath id="svg1-clip--c2">
+                <rect x="200" y="0" width="100" height="100" />
+              </clipPath>
+              <marker
+                id="svg1-mark--c2"
+                markerWidth="40"
+                markerHeight="40"
+                refX="20"
+                refY="20"
+                markerUnits="userSpaceOnUse"
+              >
+                <rect width="40" height="40" fill="rgb(0,0,255)" />
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="100" height="100" fill="url(#svg1-grad--c2)" />
+            <rect
+              x="200"
+              y="0"
+              width="200"
+              height="200"
+              fill="rgb(0,160,0)"
+              clip-path="url(#svg1-clip--c2)"
+            />
+            <path d="M 60 160 L 160 160" stroke="black" marker-end="url(#svg1-mark--c2)" />
+          </svg>
+        </section>
+      </div>
+    </div>
+    <script src="/node_modules/reveal.js/dist/reveal.js"></script>
+    <script>
+      Reveal.initialize({
+        width: 400,
+        height: 200,
+        margin: 0,
+        center: false,
+        transition: 'none',
+        controls: false,
+        progress: false,
+        hash: false,
+        minScale: 1,
+        maxScale: 1,
+        scrollActivationWidth: null,
+      });
+    </script>
+  </body>
+</html>

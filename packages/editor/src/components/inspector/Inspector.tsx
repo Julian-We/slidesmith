@@ -1,0 +1,174 @@
+import { useEffect, useState } from 'react';
+import { isInlineSvg } from '@slidesmith/deck-core';
+import type { SelectionCommands, SelectionInfo } from '../../preview/SelectionController';
+import type { DeckSession, SessionSnapshot } from '../../session/DeckSession';
+import { AnimateTab, type AnimateMode } from './AnimateTab';
+import { DesignTab } from './DesignTab';
+import { LayersTab } from './LayersTab';
+import { SetupTab } from './SetupTab';
+import type { AnimActions } from './SvgAnimPanel';
+import { layerIds } from './SvgLayerTree';
+
+export type InspectorTab = 'design' | 'animate' | 'layers' | 'setup';
+
+const TABS: { id: InspectorTab; label: string }[] = [
+  { id: 'design', label: 'Design' },
+  { id: 'animate', label: 'Animate' },
+  { id: 'layers', label: 'Layers' },
+  { id: 'setup', label: 'Setup' },
+];
+
+const TAB_KEY = 'slidesmith.inspectorTab';
+
+function storedTab(): InspectorTab {
+  try {
+    const t = localStorage.getItem(TAB_KEY);
+    return TABS.some((x) => x.id === t) ? (t as InspectorTab) : 'design';
+  } catch {
+    return 'design';
+  }
+}
+
+interface Props {
+  session: DeckSession;
+  snap: SessionSnapshot;
+  section: Element | null;
+  info: SelectionInfo;
+  selection: SelectionCommands;
+  onShowStep: (section: Element | null, step: number | null) => void;
+  onError: (message: string) => void;
+  onCustomCssSaved: () => void;
+  onHide: () => void;
+  anim: AnimActions;
+  /** Outline an SVG layer (deck element) in the preview. */
+  onHighlightLayer: (el: Element | null) => void;
+  onMakeAnimatable: (img: Element, file?: File) => void;
+}
+
+/** Right sidebar: Design, Animate, Layers and Setup of the selection / slide / deck. */
+export function Inspector(props: Props) {
+  const { snap, section, info, selection } = props;
+  const [tab, setTab] = useState<InspectorTab>(storedTab);
+  const [mode, setMode] = useState<AnimateMode>('object');
+  const [layerChoice, setLayer] = useState<string | null>(null);
+  const selectedSvg = info.count === 1 && isInlineSvg(info.elements[0]) ? info.elements[0]! : null;
+  // The chosen layer only counts while its SVG is selected.
+  const layer =
+    selectedSvg && layerChoice && layerIds(selectedSvg).has(layerChoice) ? layerChoice : null;
+  const layerEl = layer
+    ? (Array.from(selectedSvg!.querySelectorAll('[id]')).find((el) => el.id === layer) ?? null)
+    : null;
+  const { onHighlightLayer } = props;
+  useEffect(() => {
+    onHighlightLayer(tab === 'animate' || tab === 'layers' ? layerEl : null);
+  }, [layerEl, tab, snap.revision, onHighlightLayer]);
+  const choose = (t: InspectorTab) => {
+    setTab(t);
+    try {
+      localStorage.setItem(TAB_KEY, t);
+    } catch {
+      // not remembered
+    }
+  };
+  const key = snap.currentPath.join('.');
+  const slide = snap.slides.find((s) => s.key === key) ?? null;
+  const deckTransition = snap.revealOptions.ok
+    ? String(snap.revealOptions.values.transition)
+    : 'slide';
+
+  return (
+    <aside className="inspector" aria-label="Inspector">
+      <div className="inspector-tabs" role="tablist" aria-label="Inspector tabs">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={`inspector-tab-${t.id}`}
+            aria-selected={tab === t.id}
+            aria-controls="inspector-panel"
+            onClick={() => choose(t.id)}
+            onKeyDown={(e) => {
+              const i = TABS.findIndex((x) => x.id === tab);
+              const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+              if (!d) return;
+              e.preventDefault();
+              const next = TABS[(i + d + TABS.length) % TABS.length]!;
+              choose(next.id);
+              document.getElementById(`inspector-tab-${next.id}`)?.focus();
+            }}
+            tabIndex={tab === t.id ? 0 : -1}
+          >
+            {t.label}
+          </button>
+        ))}
+        <div className="spacer" />
+        <button
+          type="button"
+          className="icon"
+          aria-label="Hide inspector"
+          title="Hide inspector"
+          onClick={props.onHide}
+        >
+          ⟩
+        </button>
+      </div>
+      <div
+        className="inspector-body"
+        role="tabpanel"
+        id="inspector-panel"
+        aria-labelledby={`inspector-tab-${tab}`}
+      >
+        {tab === 'design' &&
+          (snap.readOnly ? (
+            <p className="muted small inspector-hint">The deck is read-only.</p>
+          ) : (
+            <DesignTab info={info} selection={selection} />
+          ))}
+        {tab === 'animate' && (
+          <AnimateTab
+            mode={mode}
+            onMode={setMode}
+            info={info}
+            selection={selection}
+            session={props.session}
+            section={section}
+            slide={slide}
+            revision={snap.revision}
+            readOnly={snap.readOnly}
+            deckTransition={deckTransition}
+            onShowStep={props.onShowStep}
+            svg={selectedSvg}
+            layer={layer}
+            onLayer={setLayer}
+            anim={props.anim}
+            onMakeAnimatable={props.onMakeAnimatable}
+          />
+        )}
+        {tab === 'layers' && (
+          <LayersTab
+            section={section}
+            info={info}
+            selection={selection}
+            readOnly={snap.readOnly}
+            svg={selectedSvg}
+            layer={layer}
+            onLayer={setLayer}
+          />
+        )}
+        {tab === 'setup' && (
+          <SetupTab
+            session={props.session}
+            section={section}
+            options={snap.revealOptions}
+            readOnly={snap.readOnly}
+            revision={snap.revision}
+            hasCustomCssLink={snap.hasCustomCssLink}
+            onError={props.onError}
+            onCustomCssSaved={props.onCustomCssSaved}
+          />
+        )}
+      </div>
+    </aside>
+  );
+}

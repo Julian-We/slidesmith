@@ -41,12 +41,18 @@ function fakeVendor(): string {
   return v;
 }
 
-async function appFor(deckDir: string, vendorDir = fakeVendor()) {
+async function appFor(
+  deckDir: string,
+  vendorDir = fakeVendor(),
+  templates: { builtin?: string; user?: string } = {},
+) {
   return buildApp(
     loadConfig({
       SLIDESMITH_DECK_DIR: deckDir,
       SLIDESMITH_HOST_DECK_PATH: '/host/deck',
       SLIDESMITH_VENDOR_DIR: vendorDir,
+      SLIDESMITH_BUILTIN_TEMPLATES_DIR: templates.builtin ?? tempDir('slidesmith-builtin-'),
+      SLIDESMITH_TEMPLATES_DIR: templates.user ?? join(tempDir('slidesmith-config-'), 'templates'),
     }),
   );
 }
@@ -408,5 +414,136 @@ describe('deck version', () => {
     expect((await app.inject({ url: '/api/deck/version' })).json()).toEqual({
       version: versionOf('abc'),
     });
+  });
+});
+
+describe('custom.css', () => {
+  it('reads null for a missing file, creates theme/ on save, and checks versions', async () => {
+    const deck = tempDir();
+    const app = await appFor(deck);
+    expect((await app.inject({ url: '/api/deck/custom-css' })).json()).toEqual({
+      css: null,
+      version: null,
+    });
+    const put = (body: unknown) =>
+      app.inject({ method: 'PUT', url: '/api/deck/custom-css', ...json(body) });
+    const first = await put({ css: 'h2 { color: red; }', baseVersion: null });
+    expect(first.statusCode).toBe(200);
+    expect(readFileSync(join(deck, 'theme/custom.css'), 'utf8')).toBe('h2 { color: red; }');
+    const { version } = first.json();
+    expect(version).toBe(versionOf('h2 { color: red; }'));
+
+    writeFileSync(join(deck, 'theme/custom.css'), 'changed outside');
+    const stale = await put({ css: 'mine', baseVersion: version });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().version).toBe(versionOf('changed outside'));
+    expect((await put({ css: 'mine', baseVersion: version, force: true })).statusCode).toBe(200);
+    expect(readFileSync(join(deck, 'theme/custom.css'), 'utf8')).toBe('mine');
+    expect(readdirSync(join(deck, 'theme'))).toEqual(['custom.css']); // no temp files left
+  });
+
+  it('refuses a symlinked theme folder and foreign origins', async () => {
+    const deck = tempDir();
+    symlinkSync(tempDir('slidesmith-elsewhere-'), join(deck, 'theme'));
+    const app = await appFor(deck);
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/deck/custom-css',
+      ...json({ css: 'x', baseVersion: null }),
+    });
+    expect(res.statusCode).toBe(403);
+    const foreign = await app.inject({
+      method: 'PUT',
+      url: '/api/deck/custom-css',
+      headers: { 'content-type': 'application/json', origin: 'https://evil.example' },
+      payload: JSON.stringify({ css: 'x', baseVersion: null }),
+    });
+    expect(foreign.statusCode).toBe(403);
+  });
+});
+
+describe('templates', () => {
+  function folders() {
+    const builtin = tempDir('slidesmith-builtin-');
+    writeFileSync(join(builtin, '02-two.html'), '<section data-template-name="Two"></section>');
+    writeFileSync(join(builtin, '01-one.html'), '<section></section>');
+    writeFileSync(join(builtin, 'README.txt'), 'not a template');
+    const user = join(tempDir('slidesmith-config-'), 'templates');
+    return { builtin, user };
+  }
+
+  it('lists built-in templates in file order, then user templates', async () => {
+    const f = folders();
+    mkdirSync(f.user);
+    writeFileSync(join(f.user, 'mine.html'), '<section>mine</section>');
+    mkdirSync(join(f.user, 'folder.html'));
+    const app = await appFor(tempDir(), undefined, f);
+    const list = (await app.inject({ url: '/api/templates' })).json();
+    expect(list.map((t: { id: string }) => t.id)).toEqual([
+      'builtin:01-one.html',
+      'builtin:02-two.html',
+      'user:folder.html',
+      'user:mine.html',
+    ]);
+    expect(list[3]).toEqual({
+      id: 'user:mine.html',
+      file: 'mine.html',
+      source: 'user',
+      html: '<section>mine</section>',
+    });
+    expect(list[2]).toMatchObject({ html: null, error: 'not a regular file' });
+  });
+
+  it('saves a user template under a safe name; 409 unless overwrite; refuses scripts', async () => {
+    const f = folders();
+    const app = await appFor(tempDir(), undefined, f);
+    const post = (body: unknown) =>
+      app.inject({ method: 'POST', url: '/api/templates', ...json(body) });
+    const res = await post({ name: '../../My: Agenda', html: '<section>a</section>' });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toEqual({ id: 'user:My-Agenda.html', file: 'My-Agenda.html' });
+    expect(readFileSync(join(f.user, 'My-Agenda.html'), 'utf8')).toBe('<section>a</section>');
+    expect((await post({ name: 'My: Agenda', html: '<section>b</section>' })).statusCode).toBe(409);
+    const over = await post({ name: 'My: Agenda', html: '<section>b</section>', overwrite: true });
+    expect(over.statusCode).toBe(201);
+    expect(readFileSync(join(f.user, 'My-Agenda.html'), 'utf8')).toBe('<section>b</section>');
+    expect(
+      (await post({ name: 'x', html: '<section><script>x()</script></section>' })).statusCode,
+    ).toBe(400);
+    expect((await post({ name: 'x', html: '<p>no slide</p>' })).statusCode).toBe(400);
+    expect(readdirSync(f.user)).toEqual(['My-Agenda.html']);
+  });
+
+  it('never writes through a symlink in the templates folder', async () => {
+    const f = folders();
+    mkdirSync(f.user);
+    const outside = join(tempDir('slidesmith-elsewhere-'), 'target.html');
+    writeFileSync(outside, 'keep');
+    symlinkSync(outside, join(f.user, 'link.html'));
+    const app = await appFor(tempDir(), undefined, f);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/templates',
+      ...json({ name: 'link', html: '<section>x</section>', overwrite: true }),
+    });
+    expect(res.statusCode).toBe(403);
+    expect(readFileSync(outside, 'utf8')).toBe('keep');
+    const del = await app.inject({ method: 'DELETE', url: '/api/templates/user:link.html' });
+    expect(del.statusCode).toBe(403);
+  });
+
+  it('deletes user templates only', async () => {
+    const f = folders();
+    mkdirSync(f.user);
+    writeFileSync(join(f.user, 'mine.html'), '<section></section>');
+    const app = await appFor(tempDir(), undefined, f);
+    const del = (id: string) =>
+      app.inject({ method: 'DELETE', url: `/api/templates/${encodeURIComponent(id)}` });
+    expect((await del('builtin:01-one.html')).statusCode).toBe(404);
+    expect((await del('user:../x.html')).statusCode).toBe(404);
+    expect((await del('user:missing.html')).statusCode).toBe(404);
+    expect((await del('user:mine.html')).statusCode).toBe(204);
+    expect(readdirSync(f.user)).toEqual([]);
+    expect(readdirSync(f.builtin)).toHaveLength(3);
   });
 });

@@ -18,6 +18,14 @@ export interface DeckSource {
   version: string;
 }
 
+export interface TemplateFile {
+  id: string;
+  file: string;
+  source: 'builtin' | 'user';
+  html: string | null;
+  error?: string;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -50,6 +58,20 @@ export const api = {
     request<DeckSource>('/api/deck/create', { method: 'POST', body: JSON.stringify({ title }) }),
   ensureLib: () => request<{ copied: number }>('/api/deck/lib', { method: 'POST' }),
   version: () => request<{ version: string | null }>('/api/deck/version'),
+  customCss: () => request<{ css: string | null; version: string | null }>('/api/deck/custom-css'),
+  saveCustomCss: (css: string, baseVersion: string | null, force = false) =>
+    request<{ version: string }>('/api/deck/custom-css', {
+      method: 'PUT',
+      body: JSON.stringify({ css, baseVersion, force }),
+    }),
+  templates: () => request<TemplateFile[]>('/api/templates'),
+  saveTemplate: (name: string, html: string, overwrite = false) =>
+    request<{ id: string; file: string }>('/api/templates', {
+      method: 'POST',
+      body: JSON.stringify({ name, html, overwrite }),
+    }),
+  deleteTemplate: (id: string) =>
+    request<unknown>(`/api/templates/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   uploadAsset: async (file: Blob, name: string) => {
     const res = await fetch('/api/assets', {
       method: 'POST',

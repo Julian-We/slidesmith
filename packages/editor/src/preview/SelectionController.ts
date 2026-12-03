@@ -12,9 +12,14 @@
  * nothing changes, the preview is restored.
  */
 import {
+  getFragmentEffect,
+  isList,
+  isListOneByOne,
+  type FragmentEffect,
   alignRects,
   boundsOf,
   findEditableBlocks,
+  IMAGE_PLACEHOLDER_ATTR,
   hasFixedHeight,
   isMedia,
   isPositioned,
@@ -45,29 +50,62 @@ export interface PreviewHost {
   editingBlock(): HTMLElement | null;
   startEditing(block: HTMLElement, point?: { x: number; y: number }, selectAll?: boolean): void;
   stopEditing(): void;
+  /** Open the code panel / math dialog for a code or math block; false for other elements. */
+  openSpecialEditor(el: Element): boolean;
+  /** A drag/resize/rotate gesture started (true) or ended (false). */
+  gesture(active: boolean): void;
 }
 
 export interface SelectionInfo {
   count: number;
+  /** The selected deck elements. */
+  elements: Element[];
   /** Details when exactly one element is selected. */
   single: {
     box: { left: number; top: number; width: number; height: number; rotation: number };
     fixedHeight: boolean;
     isImage: boolean;
+    /** An empty image box from a template (filled with "Choose image…"). */
+    isImagePlaceholder: boolean;
     alt: string;
     hasText: boolean;
   } | null;
   /** True when z-order changes apply (all selected elements positioned or about to be). */
   canZOrder: boolean;
+  /** Fragment state of the selection ('mixed' when the elements differ). */
+  fragment: { effect: FragmentEffect | null | 'mixed'; isList: boolean; oneByOne: boolean };
 }
 
 /** The commands the selection bar uses. */
 export type SelectionCommands = Pick<
   SelectionController,
-  'setFields' | 'align' | 'zOrder' | 'duplicate' | 'remove' | 'setAlt'
->;
+  | 'setFields'
+  | 'align'
+  | 'zOrder'
+  | 'duplicate'
+  | 'remove'
+  | 'setAlt'
+  | 'setFragment'
+  | 'restack'
+  | 'select'
+> & {
+  /** Open the file picker to fill the selected image placeholder. */
+  chooseImage: () => void;
+};
 
-const EMPTY: SelectionInfo = { count: 0, single: null, canZOrder: false };
+const EMPTY: SelectionInfo = {
+  count: 0,
+  elements: [],
+  single: null,
+  canZOrder: false,
+  fragment: { effect: null, isList: false, oneByOne: false },
+};
+
+/** The effect shown for an element: its own, or its items' for a list revealed one by one. */
+function effectOf(el: Element): FragmentEffect | null {
+  if (isListOneByOne(el)) return getFragmentEffect(el.querySelector(':scope > li')!);
+  return getFragmentEffect(el);
+}
 
 interface PendingFreeze {
   section: Element;
@@ -353,8 +391,12 @@ export class SelectionController {
       }
       return { el, box };
     };
-    const startGesture = () => this.live.clear();
+    const startGesture = () => {
+      this.live.clear();
+      this.host.gesture(true);
+    };
     const endGesture = (isChange: boolean, label: string) => {
+      this.host.gesture(false);
       const boxes = new Map(this.live);
       this.live.clear();
       if (isChange && boxes.size) this.commit(boxes, label);
@@ -405,6 +447,7 @@ export class SelectionController {
     m.on('resizeEnd', (e) => endGesture(e.isDrag, 'Resize'));
 
     m.on('rotateStart', (e) => {
+      this.host.gesture(true);
       startGesture();
       const lb = liveBox(e.target);
       e.set(lb?.box.rotation ?? 0);
@@ -476,6 +519,27 @@ export class SelectionController {
     this.emit();
   }
 
+  /**
+   * Restack the current slide's elements (`bottomToTop`, Layers tab). A slide that isn't fully
+   * positioned yet is frozen first (in the same undo step), as when dragging.
+   */
+  restack(bottomToTop: Element[]) {
+    const section = this.host.currentDeckSlide();
+    if (!section) return;
+    if (
+      this.pending?.section !== section &&
+      positionableChildren(section).some((e) => !isPositioned(e))
+    ) {
+      this.revertPending();
+      this.prepareFreeze(section);
+    }
+    const freeze = this.pending?.section === section ? this.pending.boxes : undefined;
+    if (this.host.session.setZOrder(section, bottomToTop, freeze)) this.pending = null;
+    else if (!this.selected.some((el) => !isPositioned(el))) this.revertPending();
+    this.retarget();
+    this.emit();
+  }
+
   remove() {
     const section = this.host.currentDeckSlide();
     if (!section || !this.selected.length) return;
@@ -499,11 +563,20 @@ export class SelectionController {
     if (el?.localName === 'img') this.host.session.setAttribute(el, 'alt', alt);
   }
 
+  /** Fragment effect for the selection (lists: on each item with `oneByOne`). */
+  setFragment(effect: FragmentEffect | null, oneByOne = false) {
+    const section = this.host.currentDeckSlide();
+    if (!section || !this.selected.length) return;
+    this.host.session.setFragment(section, [...this.selected], effect, oneByOne);
+    this.emit();
+  }
+
   /** Enter: edit the text of the selected element. */
   editText(selectAll = false) {
     const el = this.selected.length === 1 ? this.selected[0]! : null;
     const section = this.host.currentDeckSlide();
     if (!el || !section) return false;
+    if (this.host.openSpecialEditor(el)) return true;
     const block = findEditableBlocks(section).find((b) => el === b || el.contains(b));
     const preview = block ? this.host.previewOf(block) : null;
     if (!preview) return false;
@@ -522,18 +595,29 @@ export class SelectionController {
       const section = this.host.currentDeckSlide();
       this.info = {
         count: n,
+        elements: [...this.selected],
         single:
           n === 1
             ? {
                 box: this.boxOf(el),
                 fixedHeight: hasFixedHeight(el),
                 isImage: el.localName === 'img',
+                isImagePlaceholder: el.hasAttribute(IMAGE_PLACEHOLDER_ATTR),
                 alt: el.getAttribute('alt') ?? '',
                 hasText:
                   !!section && findEditableBlocks(section).some((b) => el === b || el.contains(b)),
               }
             : null,
         canZOrder: true,
+        fragment: (() => {
+          const effects = new Set(this.selected.map(effectOf));
+          const lists = this.selected.every(isList);
+          return {
+            effect: effects.size === 1 ? [...effects][0]! : 'mixed',
+            isList: lists,
+            oneByOne: lists && this.selected.every(isListOneByOne),
+          };
+        })(),
       };
     }
     this.onChange(this.info);

@@ -4,6 +4,7 @@
  */
 import { getSlidesContainer, listSlides } from './deck';
 import { renameIds } from './layout';
+import { uniquifySvgDefs } from './svg-import';
 import { getSlideAt, isStack, slidePath, type SlidePath } from './slides';
 
 export const NEW_SLIDE_HTML = '<section><h2>New slide</h2></section>';
@@ -151,10 +152,12 @@ export function duplicateSlide(doc: Document, path: number[]): SlidePath {
   const source = getSlideAt(doc, path);
   if (!source) throw new Error(`No slide at ${path.join('.')}`);
   const copy = source.cloneNode(true) as Element;
-  renameIds(copy, doc);
+  renameIds(copy, doc, undefined, { keepSvgIds: true });
   const parent = source.parentElement!;
   const next = sections(parent)[sections(parent).indexOf(source) + 1] ?? null;
   insertSlideNode(parent, copy, next);
+  for (const svg of Array.from(copy.querySelectorAll('svg[data-ss-svg]')))
+    uniquifySvgDefs(svg, doc);
   return slidePath(copy)!;
 }
 

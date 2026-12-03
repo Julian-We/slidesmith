@@ -21,6 +21,7 @@ ENV NODE_ENV=production \
     PORT=3000 \
     HOME=/tmp/home \
     SLIDESMITH_DECK_DIR=/deck \
+    SLIDESMITH_TEMPLATES_DIR=/config/templates \
     SLIDESMITH_VERSION=${SLIDESMITH_VERSION}
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
@@ -38,6 +39,7 @@ COPY --from=build /app/packages/server/dist packages/server/dist
 COPY --from=build /app/packages/server/static packages/server/static
 COPY --from=build /app/packages/editor/dist packages/editor/dist
 COPY --from=build /app/build/vendor build/vendor
+COPY templates templates
 RUN mkdir -p /deck && chown node:node /deck
 
 # Default user; on Linux the launcher overrides it with the host user's UID:GID.

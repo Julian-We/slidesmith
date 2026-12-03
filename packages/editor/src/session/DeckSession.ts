@@ -6,6 +6,53 @@
  * the preview listens to `onChange()` to know when to patch or rebuild.
  */
 import {
+  addAnimStep as addAnimStepOp,
+  chooseSvgPrefix,
+  importSvg,
+  isOutsideDeckUrl,
+  readStyleProps,
+  moveAnimStep as moveAnimStepOp,
+  pruneAnimSteps,
+  removeAnimStep as removeAnimStepOp,
+  svgNaturalSize,
+  syncAnimOrder,
+  updateAnimStep as updateAnimStepOp,
+  type AnimStep,
+  type DeckPluginId,
+  insertChildIndented,
+  canAutoAnimate,
+  isAutoAnimateFromPrevious,
+  enablePlugins as enablePluginsOp,
+  findNotes,
+  mathBlockText,
+  pluginStatus,
+  getRevealOptions,
+  setRevealOption as setRevealOptionOp,
+  setZOrder as setZOrderOp,
+  slideHeading,
+  type RevealOptions,
+  type RevealOptionName,
+  type RevealOptionValue,
+  setAutoAnimateFromPrevious,
+  setFragmentEffect,
+  setFragmentOrder as setFragmentOrderOp,
+  setListOneByOne,
+  setNotesHtml,
+  writeCodeBlock,
+  writeMathBlock,
+  type CodeBlock,
+  type FragmentEffect,
+  type PluginStatus,
+  type Step,
+  addCustomCssLink as addCustomCssLinkOp,
+  ASSET_NAME_ATTR,
+  fillImagePlaceholder as fillImagePlaceholderOp,
+  findCustomCssLink,
+  getTheme,
+  instantiateTemplate,
+  setTheme as setThemeOp,
+  slideToTemplate,
+  templateImages,
   applyHistoryEntry,
   changeZOrder,
   deleteSlide as deleteSlideOp,
@@ -32,7 +79,6 @@ import {
   serializeDeck,
   setBox,
   slidePath,
-  slideTitle,
   BUNDLED_REVEAL_DIR,
   type Box,
   type HistoryEntry,
@@ -48,7 +94,13 @@ export interface SlideItem {
   path: number[];
   key: string;
   title: string;
+  /** No heading and no placeholder prompt: listed as "Untitled". */
+  untitled: boolean;
   isStack: boolean;
+  /** "Auto-animate from previous slide" is on. */
+  autoAnimate: boolean;
+  /** There is a previous slide to animate from. */
+  canAutoAnimate: boolean;
 }
 
 export type Screen = 'loading' | 'error' | 'create' | 'not-reveal' | 'ready';
@@ -72,6 +124,14 @@ export interface SessionSnapshot {
   canRedo: boolean;
   readOnly: boolean;
   revealStatus: RevealAssetStatus;
+  /** The built-in reveal.js theme, or null (none, or not one of the bundled themes). */
+  theme: string | null;
+  /** True if the deck loads `theme/custom.css`. */
+  hasCustomCssLink: boolean;
+  /** Which of highlight / math / notes the deck loads. */
+  plugins: PluginStatus;
+  /** Deck-wide reveal.js options from the init script (Setup tab). */
+  revealOptions: RevealOptions;
   /** Bumped whenever the deck DOM changes. */
   revision: number;
 }
@@ -122,6 +182,10 @@ export class DeckSession {
     canRedo: false,
     readOnly: false,
     revealStatus: 'none',
+    theme: null,
+    hasCustomCssLink: false,
+    plugins: { highlight: false, math: false, notes: false, svgAnim: false },
+    revealOptions: { ok: false, reason: 'No deck loaded.' },
     revision: 0,
   };
 
@@ -165,8 +229,14 @@ export class DeckSession {
     const slides: SlideItem[] = refs.map((s) => ({
       path: s.path,
       key: s.path.join('.'),
-      title: slideTitle(s.element) || (s.isStack ? '(vertical stack)' : '(empty slide)'),
+      title:
+        slideHeading(s.element) ||
+        placeholderHint(s.element) ||
+        (s.isStack ? '(vertical stack)' : ''),
+      untitled: !s.isStack && !slideHeading(s.element) && !placeholderHint(s.element),
       isStack: s.isStack,
+      autoAnimate: !s.isStack && isAutoAnimateFromPrevious(s.element),
+      canAutoAnimate: !s.isStack && canAutoAnimate(s.element),
     }));
     this.update({
       title: doc?.title ?? '',
@@ -175,6 +245,12 @@ export class DeckSession {
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
       revealStatus: doc ? revealAssetStatus(findRevealAssets(doc)) : 'none',
+      theme: doc ? getTheme(doc) : null,
+      hasCustomCssLink: doc ? !!findCustomCssLink(doc) : false,
+      plugins: doc
+        ? pluginStatus(doc)
+        : { highlight: false, math: false, notes: false, svgAnim: false },
+      revealOptions: doc ? getRevealOptions(doc) : { ok: false, reason: 'No deck loaded.' },
       revision: this.snapshot.revision + 1,
       ...extra,
     });
@@ -356,21 +432,8 @@ export class DeckSession {
     if (!el) return null;
     const node = doc.importNode(el, true) as Element;
     const ok = this.editSlide(section, label, () => {
-      const children = positionableChildren(section);
-      const notes = section.querySelector(':scope > aside.notes');
-      const last = children[children.length - 1];
-      const prev = (last ?? notes)?.previousSibling;
-      const indent =
-        prev?.nodeType === 3 && !(prev.textContent ?? '').trim() ? prev.textContent! : '';
-      if (notes) {
-        section.insertBefore(node, notes);
-        if (indent) section.insertBefore(doc.createTextNode(indent), notes);
-      } else if (last) {
-        if (indent) last.after(doc.createTextNode(indent), node);
-        else last.after(node);
-      } else {
-        section.append(node);
-      }
+      // Before the speaker notes, on its own line.
+      insertChildIndented(section, node, section.querySelector(':scope > aside.notes'));
     });
     return ok ? node : null;
   }
@@ -382,6 +445,7 @@ export class DeckSession {
         if (prev?.nodeType === 3 && !(prev.textContent ?? '').trim()) prev.remove();
         el.remove();
       }
+      pruneAnimSteps(section);
     });
   }
 
@@ -405,6 +469,7 @@ export class DeckSession {
     center?: { x: number; y: number },
   ): Promise<Element | null> {
     if (this.snapshot.readOnly) return null;
+    if (isSvgFile(file)) return this.addSvg(section, file, canvas, center);
     const [{ path }, natural] = await Promise.all([
       this.api.uploadAsset(file, file.name || 'pasted-image.png'),
       naturalSize(file),
@@ -422,6 +487,309 @@ export class DeckSession {
     const top = Math.round(Math.min(Math.max(cy - height / 2, 0), canvas.height - height));
     const html = `<img src="${escapeHtml(path)}" alt="" style="position: absolute; left: ${left}px; top: ${top}px; width: ${width}px; height: ${height}px; max-width: none; max-height: none">`;
     return this.insertElement(section, html, 'Add image');
+  }
+
+  // ---- SVG import & animation (Phase 5) ----
+
+  /** Parse, sanitize and prefix an SVG for `section` (throws with a readable reason). */
+  private inlineSvg(section: Element, text: string, src: string, alt = ''): Element {
+    const doc = this.requireDoc();
+    const result = importSvg(doc, text, new DOMParser(), {
+      prefix: chooseSvgPrefix(doc, section, src),
+      src,
+      alt,
+    });
+    if (!result.ok) throw new Error(`The SVG could not be imported: ${result.reason}`);
+    return result.svg;
+  }
+
+  /**
+   * Upload an SVG to `assets/` (the original stays there) and inline it on the slide, sized like
+   * an image (at most 60% of the canvas).
+   */
+  async addSvg(
+    section: Element,
+    file: File,
+    canvas: { width: number; height: number },
+    center?: { x: number; y: number },
+  ): Promise<Element | null> {
+    const [{ path }, text] = await Promise.all([
+      this.api.uploadAsset(file, file.name || 'figure.svg'),
+      file.text(),
+    ]);
+    const svg = this.inlineSvg(section, text, path);
+    const natural = svgNaturalSize(svg);
+    const scale = Math.min(
+      (canvas.width * IMAGE_MAX_SHARE) / natural.width,
+      (canvas.height * IMAGE_MAX_SHARE) / natural.height,
+      natural.width < 200 ? 4 : 1,
+    );
+    const width = Math.max(1, Math.round(natural.width * scale));
+    const height = Math.max(1, Math.round(natural.height * scale));
+    const cx = center?.x ?? canvas.width / 2;
+    const cy = center?.y ?? canvas.height / 2;
+    setBox(svg, {
+      left: Math.round(Math.min(Math.max(cx - width / 2, 0), canvas.width - width)),
+      top: Math.round(Math.min(Math.max(cy - height / 2, 0), canvas.height - height)),
+      width,
+      height,
+    });
+    let added: Element | null = null;
+    this.editSlide(section, 'Add SVG', () => {
+      insertChildIndented(section, svg, section.querySelector(':scope > aside.notes'));
+      added = svg;
+    });
+    return added;
+  }
+
+  /**
+   * Replace `<img src="….svg">` with the inlined SVG (same box, alt text kept). With `file`, that
+   * file is copied into `assets/` and used instead (for pictures outside the deck folder).
+   */
+  async makeAnimatable(img: Element, file?: File): Promise<Element | null> {
+    const section = img.closest('section');
+    let src = img.getAttribute('src') ?? '';
+    if (!section || this.snapshot.readOnly) return null;
+    let text: string;
+    if (file) {
+      const [{ path }, content] = await Promise.all([
+        this.api.uploadAsset(file, file.name || 'figure.svg'),
+        file.text(),
+      ]);
+      src = path;
+      text = content;
+    } else {
+      if (isOutsideDeckUrl(src)) {
+        throw new Error(`${src} is outside the deck folder; choose the file to copy it in.`);
+      }
+      const res = await fetch(new URL(src, new URL('/deck/', location.href)));
+      text = res.ok ? await res.text() : '';
+      if (!res.ok || !/<svg[\s>]/i.test(text)) {
+        throw new Error(`Could not read ${src}${res.ok ? '' : ` (${res.status})`}.`);
+      }
+    }
+    const svg = this.inlineSvg(section, text, src, img.getAttribute('alt') ?? '');
+    for (const name of ['style', 'class', 'data-id']) {
+      const value = img.getAttribute(name);
+      if (value !== null) svg.setAttribute(name, value);
+    }
+    for (const attr of Array.from(img.attributes)) {
+      if (attr.name.startsWith('data-fragment') || attr.name.startsWith('data-auto-animate')) {
+        svg.setAttribute(attr.name, attr.value);
+      }
+    }
+    if (readStyleProps(svg, ['position']).position !== 'absolute') {
+      // A picture in the normal flow: keep its size (an inline SVG without one fills the width).
+      const natural = svgNaturalSize(svg);
+      svg.setAttribute('width', img.getAttribute('width') ?? String(Math.round(natural.width)));
+      svg.setAttribute('height', img.getAttribute('height') ?? String(Math.round(natural.height)));
+    }
+    if (!img.isConnected) return null;
+    let out: Element | null = null;
+    this.editSlide(section, 'Make animatable', () => {
+      img.replaceWith(svg);
+      out = svg;
+    });
+    return out;
+  }
+
+  /** Add an animation step; returns its id (null when nothing changed). */
+  addAnimStep(section: Element, step: Omit<AnimStep, 'id'>): string | null {
+    let id: string | null = null;
+    const ok = this.editSlide(section, 'Add animation', () => {
+      id = addAnimStepOp(section, step);
+    });
+    return ok ? id : null;
+  }
+
+  /** Change a step (merging quick edits of the same step into one undo entry); returns its id. */
+  updateAnimStep(section: Element, id: string, next: AnimStep, mergeKey?: string): string {
+    let out = id;
+    this.editSlide(
+      section,
+      'Change animation',
+      () => {
+        out = updateAnimStepOp(section, id, next);
+      },
+      { mergeKey },
+    );
+    return out;
+  }
+
+  removeAnimStep(section: Element, id: string): boolean {
+    return this.editSlide(section, 'Delete animation', () => removeAnimStepOp(section, id));
+  }
+
+  moveAnimStep(section: Element, id: string, delta: -1 | 1): boolean {
+    return this.editSlide(section, 'Reorder animation', () => moveAnimStepOp(section, id, delta));
+  }
+
+  // ---- reveal.js features (Phase 4) ----
+
+  /**
+   * Fragment effect for elements (null removes it). With `oneByOne`, lists get the effect on each
+   * item instead.
+   */
+  setFragment(section: Element, els: Element[], effect: FragmentEffect | null, oneByOne = false) {
+    return this.editSlide(section, effect ? 'Set fragment' : 'Remove fragment', () => {
+      for (const el of els) {
+        if (oneByOne && (el.localName === 'ul' || el.localName === 'ol')) {
+          setListOneByOne(el, effect);
+        } else {
+          if (el.localName === 'ul' || el.localName === 'ol') setListOneByOne(el, null);
+          setFragmentEffect(el, effect);
+        }
+      }
+    });
+  }
+
+  setFragmentOrder(section: Element, steps: Step[]) {
+    return this.editSlide(section, 'Change build order', () => {
+      setFragmentOrderOp(section, steps);
+      syncAnimOrder(section);
+    });
+  }
+
+  /** Set a deck-wide reveal.js option in the init script (one undo step). Returns an error. */
+  setRevealOption(name: RevealOptionName, value: RevealOptionValue): string | null {
+    let error: string | null = null;
+    this.editDocument('Change setting', (doc) => {
+      const r = setRevealOptionOp(doc, name, value);
+      if (!r.ok) error = r.reason;
+    });
+    return error;
+  }
+
+  /**
+   * Set or remove (value null) attributes of a slide's own <section>, e.g. its background or
+   * transition. One undo step (a structure entry: the attributes are outside the inner HTML).
+   */
+  setSlideAttributes(section: Element, attrs: Record<string, string | null>, label: string) {
+    const path = slidePath(section);
+    if (!path) return false;
+    return this.editStructure(label, () => {
+      for (const [name, value] of Object.entries(attrs)) {
+        if (value === null) section.removeAttribute(name);
+        else section.setAttribute(name, value);
+      }
+      return path;
+    });
+  }
+
+  /** Upload an image and use it as the slide's background. */
+  async setSlideBackgroundImage(section: Element, file: File): Promise<boolean> {
+    if (this.snapshot.readOnly) return false;
+    const { path } = await this.api.uploadAsset(file, file.name || 'background.png');
+    if (!section.isConnected) return false;
+    return this.setSlideAttributes(
+      section,
+      {
+        'data-background-image': path,
+        'data-background-size': section.getAttribute('data-background-size') ?? 'cover',
+      },
+      'Background image',
+    );
+  }
+
+  /** Restack the slide's positioned children (`bottomToTop`); freezes a flow slide first. */
+  setZOrder(section: Element, bottomToTop: Element[], freeze?: Map<Element, Box>): boolean {
+    return this.editSlide(
+      section,
+      'Change order',
+      () => {
+        if (freeze) freezeSlide(section, freeze);
+        setZOrderOp(section, bottomToTop);
+      },
+      { change: () => ({ kind: 'attrs', elements: positionableChildren(section) }) },
+    );
+  }
+
+  /** Speaker notes from the notes pane (typing merges into one undo step per slide). */
+  setNotes(section: Element, html: string): boolean {
+    if (findNotes(section).kind === 'attribute') {
+      // An attribute of the <section> itself: not part of the slide's inner HTML.
+      const path = slidePath(section);
+      return this.editStructure('Edit notes', () => (setNotesHtml(section, html) ? path : null));
+    }
+    return this.editSlide(section, 'Edit notes', () => setNotesHtml(section, html), {
+      change: () => ({ kind: 'text' }),
+      mergeKey: `notes:${slidePath(section)?.join('.')}`,
+    });
+  }
+
+  /** Notes of a slide for the pane. */
+  notesOf(section: Element) {
+    return findNotes(section);
+  }
+
+  /** Add a code block (centred, 70% of the canvas wide). */
+  addCodeBlock(section: Element, canvas: { width: number; height: number }): Element | null {
+    const width = Math.round(canvas.width * 0.7);
+    const left = Math.round((canvas.width - width) / 2);
+    const top = Math.round(canvas.height * 0.3);
+    return this.insertElement(
+      section,
+      `<pre style="position: absolute; left: ${left}px; top: ${top}px; width: ${width}px"><code class="language-js" data-trim>function hello(name) {\n  return \`Hello, \${name}!\`;\n}</code></pre>`,
+      'Add code',
+    );
+  }
+
+  updateCodeBlock(pre: Element, next: Partial<Omit<CodeBlock, 'hasMarkup'>>, mergeKey?: string) {
+    const section = pre.closest('section');
+    if (!section) return false;
+    return this.editSlide(section, 'Edit code', () => void writeCodeBlock(pre, next), { mergeKey });
+  }
+
+  /** Add a display-math block (centred). */
+  addMathBlock(section: Element, latex: string, canvas: { width: number; height: number }) {
+    const width = Math.round(canvas.width * 0.6);
+    const left = Math.round((canvas.width - width) / 2);
+    const top = Math.round(canvas.height * 0.4);
+    return this.insertElement(
+      section,
+      `<div style="position: absolute; left: ${left}px; top: ${top}px; width: ${width}px">${escapeHtml(mathBlockText(latex))}</div>`,
+      'Add math',
+    );
+  }
+
+  updateMathBlock(el: Element, latex: string) {
+    const section = el.closest('section');
+    if (!section) return false;
+    return this.editSlide(section, 'Edit math', () => void writeMathBlock(el, latex));
+  }
+
+  /** "Auto-animate from previous slide" (changes this slide and the one before). */
+  setAutoAnimate(path: number[], on: boolean) {
+    return this.editStructure(on ? 'Auto-animate on' : 'Auto-animate off', (doc) => {
+      const section = getSlideAt(doc, path);
+      if (!section || !setAutoAnimateFromPrevious(section, on)) return null;
+      return path;
+    });
+  }
+
+  /**
+   * Load highlight, math (KaTeX) and notes in the deck: copies missing `lib/` files and edits the
+   * init script (one undo step). Returns null on success, else the reason + manual instructions.
+   */
+  async enablePlugins(
+    ids?: readonly DeckPluginId[],
+  ): Promise<{ reason: string; manual: string } | null> {
+    const doc = this.requireDoc();
+    if (this.snapshot.readOnly) return { reason: 'The deck folder is read-only.', manual: '' };
+    // Dry run on a copy first, so nothing is copied for a deck we can't edit.
+    const trial = enablePluginsOp(doc.cloneNode(true) as Document, ids);
+    if (!trial.ok) return { reason: trial.reason, manual: trial.manual };
+    await this.api.ensureLib();
+    let failure: { reason: string; manual: string } | null = null;
+    const label =
+      ids?.length === 1 && ids[0] === 'svgAnim'
+        ? 'Enable SVG animation'
+        : 'Enable code, math & notes';
+    this.editDocument(label, (d) => {
+      const result = enablePluginsOp(d, ids);
+      if (!result.ok) failure = { reason: result.reason, manual: result.manual };
+    });
+    return failure;
   }
 
   /** Add a text box in the middle of the slide. */
@@ -455,12 +823,121 @@ export class DeckSession {
     return true;
   }
 
-  addSlide(after: number[]) {
-    return this.editStructure('Add slide', (doc) => insertSlideAfter(doc, after));
+  addSlide(after: number[], html?: string) {
+    return this.editStructure('Add slide', (doc) => insertSlideAfter(doc, after, html));
   }
 
-  addVerticalSlide(below: number[]) {
-    return this.editStructure('Add vertical slide', (doc) => insertVerticalBelow(doc, below));
+  addVerticalSlide(below: number[], html?: string) {
+    return this.editStructure('Add vertical slide', (doc) => insertVerticalBelow(doc, below, html));
+  }
+
+  /**
+   * Add a slide from a template (after `path`, or as a vertical slide below it). Images embedded
+   * in the template are written to `assets/` first. One undo step.
+   */
+  async addSlideFromTemplate(
+    templateHtml: string,
+    where: { after: number[] } | { below: number[] },
+    canvas: { width: number; height: number },
+  ): Promise<boolean> {
+    const doc = this.requireDoc();
+    if (this.snapshot.readOnly) return false;
+    const holder = doc.createElement('template');
+    holder.innerHTML = templateHtml;
+    for (const img of Array.from(holder.content.querySelectorAll('img[src^="data:"]'))) {
+      const blob = await (await fetch(img.getAttribute('src')!)).blob();
+      const ext = (/^image\/([a-z0-9+.-]+)/i.exec(blob.type)?.[1] ?? 'png')
+        .replace('svg+xml', 'svg')
+        .replace('jpeg', 'jpg');
+      const name = img.getAttribute(ASSET_NAME_ATTR) || `template-image.${ext}`;
+      const { path } = await this.api.uploadAsset(blob, name);
+      img.setAttribute('src', path);
+      img.removeAttribute(ASSET_NAME_ATTR);
+    }
+    const html = instantiateTemplate(doc, holder.innerHTML, canvas);
+    return 'after' in where
+      ? this.addSlide(where.after, html)
+      : this.addVerticalSlide(where.below, html);
+  }
+
+  /**
+   * The slide at `path` as template HTML: optionally text → placeholders, images embedded as data
+   * URIs (named after their file, so inserting the template puts them back into `assets/`).
+   */
+  async templateFromSlide(
+    path: number[],
+    options: { name: string; placeholders: boolean },
+  ): Promise<string> {
+    const section = getSlideAt(this.requireDoc(), path);
+    if (!section) throw new Error('The slide no longer exists.');
+    const copy = slideToTemplate(section, options);
+    for (const img of templateImages(copy)) {
+      const src = img.getAttribute('src')!;
+      const url = new URL(src, new URL('/deck/', window.location.href));
+      if (url.origin !== window.location.origin) continue; // remote image: keep the URL
+      const res = await fetch(url);
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      img.setAttribute('src', await blobToDataUri(blob));
+      img.setAttribute(ASSET_NAME_ATTR, decodeURIComponent(url.pathname.split('/').pop() ?? ''));
+    }
+    return copy.outerHTML;
+  }
+
+  /** Switch the reveal.js theme (one undo step; the preview is rebuilt). */
+  setTheme(name: string) {
+    this.editDocument('Change theme', (doc) => setThemeOp(doc, name));
+  }
+
+  /** Add the `theme/custom.css` link to the deck (one undo step). */
+  addCustomCssLink() {
+    this.editDocument('Add custom.css', (doc) => void addCustomCssLinkOp(doc));
+  }
+
+  private editDocument(label: string, mutate: (doc: Document) => void) {
+    const doc = this.requireDoc();
+    if (this.snapshot.readOnly) return;
+    const before = serializeDeck(doc);
+    mutate(doc);
+    const after = serializeDeck(doc);
+    if (before === after) return;
+    this.history.push({ kind: 'document', before, after, label });
+    this.refresh();
+    this.emit({ kind: 'rebuild' });
+    this.markDirty();
+  }
+
+  /** Replace an image placeholder with an uploaded image fitted into its box. */
+  async fillImagePlaceholder(placeholder: Element, file: File): Promise<Element | null> {
+    const section = placeholder.closest('section');
+    if (!section || this.snapshot.readOnly) return null;
+    if (isSvgFile(file)) {
+      const [{ path }, text] = await Promise.all([
+        this.api.uploadAsset(file, file.name || 'figure.svg'),
+        file.text(),
+      ]);
+      const svg = this.inlineSvg(section, text, path);
+      if (!placeholder.isConnected) return null;
+      let out: Element | null = null;
+      this.editSlide(section, 'Add SVG', () => {
+        // Fit like an image, then put the SVG in the image's place with the same box.
+        const img = fillImagePlaceholderOp(placeholder, path, svgNaturalSize(svg));
+        svg.setAttribute('style', img.getAttribute('style') ?? '');
+        img.replaceWith(svg);
+        out = svg;
+      });
+      return out;
+    }
+    const [{ path }, natural] = await Promise.all([
+      this.api.uploadAsset(file, file.name || 'pasted-image.png'),
+      naturalSize(file),
+    ]);
+    if (!placeholder.isConnected) return null;
+    let img: Element | null = null;
+    this.editSlide(section, 'Add image', () => {
+      img = fillImagePlaceholderOp(placeholder, path, natural);
+    });
+    return img;
   }
 
   duplicateSlide(path: number[]) {
@@ -622,6 +1099,10 @@ export class DeckSession {
   }
 }
 
+function isSvgFile(file: File): boolean {
+  return file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+}
+
 /** Natural pixel size of an image file (fallback for SVGs without a size). */
 async function naturalSize(file: Blob): Promise<{ width: number; height: number }> {
   const url = URL.createObjectURL(file);
@@ -638,4 +1119,22 @@ async function naturalSize(file: Blob): Promise<{ width: number; height: number 
     URL.revokeObjectURL(url);
   }
   return { width: 800, height: 600 };
+}
+
+function blobToDataUri(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error('could not read the image'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** "(Title)" for a slide whose only content is unfilled template placeholders. */
+function placeholderHint(section: Element): string {
+  const el =
+    section.querySelector('h1[data-placeholder], h2[data-placeholder], h3[data-placeholder]') ??
+    section.querySelector('[data-placeholder]');
+  const prompt = el?.getAttribute('data-placeholder')?.replace(/\s+/g, ' ').trim();
+  return prompt ? `(${prompt})` : '';
 }

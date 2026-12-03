@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { REVEAL_THEMES } from '@slidesmith/deck-core';
 import type { SaveState, SessionSnapshot } from '../session/DeckSession';
 
 const SAVE_LABELS: Record<SaveState, string> = {
@@ -11,14 +12,21 @@ const SAVE_LABELS: Record<SaveState, string> = {
 
 const IMAGE_TYPES = 'image/png,image/jpeg,image/gif,image/webp,image/avif,image/svg+xml';
 
+export type Panel = 'html' | 'css' | 'code';
+
 interface Props {
   snap: SessionSnapshot;
-  htmlOpen: boolean;
+  panel: Panel | null;
+  onTogglePanel: (panel: Panel) => void;
+  inspectorOpen: boolean;
+  onToggleInspector: () => void;
+  onTheme: (name: string) => void;
   onUndo: () => void;
   onRedo: () => void;
   onTextBox: () => void;
   onImages: (files: File[]) => void;
-  onToggleHtml: () => void;
+  onCode: () => void;
+  onMath: () => void;
   onPresent: () => void;
 }
 
@@ -26,7 +34,7 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 const mod = isMac ? '⌘' : 'Ctrl+';
 
 export function Toolbar(props: Props) {
-  const { snap, htmlOpen } = props;
+  const { snap, panel } = props;
   const fileInput = useRef<HTMLInputElement>(null);
   return (
     <header className="topbar">
@@ -79,11 +87,75 @@ export function Toolbar(props: Props) {
           if (files.length) props.onImages(files);
         }}
       />
+      <button
+        type="button"
+        onClick={props.onCode}
+        disabled={snap.readOnly}
+        title="Add a code block (syntax highlighted)"
+      >
+        Code
+      </button>
+      <button
+        type="button"
+        onClick={props.onMath}
+        disabled={snap.readOnly}
+        title="Add an equation (LaTeX). Inline math: type $x^2$ in any text."
+      >
+        Math
+      </button>
       <span className="divider" />
-      <button type="button" onClick={props.onToggleHtml} aria-pressed={htmlOpen}>
+      <label className="theme-field" title="reveal.js theme (undoable)">
+        <span>Theme</span>
+        <select
+          value={snap.theme ?? ''}
+          disabled={snap.readOnly}
+          onChange={(e) => e.target.value && props.onTheme(e.target.value)}
+        >
+          {snap.theme === null && (
+            <option value="" disabled>
+              (other)
+            </option>
+          )}
+          {REVEAL_THEMES.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        type="button"
+        onClick={() => props.onTogglePanel('css')}
+        aria-pressed={panel === 'css'}
+      >
+        Custom CSS
+      </button>
+      <span className="divider" />
+      <button
+        type="button"
+        onClick={() => props.onTogglePanel('html')}
+        aria-pressed={panel === 'html'}
+      >
         Edit HTML
       </button>
-      <button type="button" className="primary" onClick={props.onPresent}>
+      <button
+        type="button"
+        onClick={props.onToggleInspector}
+        aria-pressed={props.inspectorOpen && !panel}
+        title="Design, animation, layers and deck setup (right sidebar)"
+      >
+        Inspector
+      </button>
+      <button
+        type="button"
+        className="primary"
+        onClick={props.onPresent}
+        title={
+          snap.plugins.notes
+            ? 'Present from this slide (press S for the speaker view)'
+            : 'Present from this slide'
+        }
+      >
         Present
       </button>
     </header>

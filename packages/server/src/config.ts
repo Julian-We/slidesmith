@@ -20,6 +20,10 @@ export interface Config {
   editorDir: string;
   /** Built-in sample deck used by the Phase 0 preview. */
   sampleDir: string;
+  /** Built-in slide templates (read-only). */
+  builtinTemplatesDir: string;
+  /** User slide templates (the container mounts the host config folder here, read-write). */
+  templatesDir: string;
   version: string;
 }
 
@@ -38,6 +42,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     vendorDir: resolve(env.SLIDESMITH_VENDOR_DIR ?? `${repoRoot}/build/vendor`),
     editorDir: resolve(env.SLIDESMITH_EDITOR_DIR ?? `${repoRoot}/packages/editor/dist`),
     sampleDir: resolve(env.SLIDESMITH_SAMPLE_DIR ?? `${repoRoot}/packages/server/static/sample`),
+    builtinTemplatesDir: resolve(env.SLIDESMITH_BUILTIN_TEMPLATES_DIR ?? `${repoRoot}/templates`),
+    // The image sets /config/templates; outside the container (dev) a folder in the repo.
+    templatesDir: resolve(env.SLIDESMITH_TEMPLATES_DIR ?? `${repoRoot}/dev-templates`),
     version: env.SLIDESMITH_VERSION ?? '0.1.0',
   };
 }

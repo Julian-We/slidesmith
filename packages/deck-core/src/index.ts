@@ -9,7 +9,15 @@ export {
   type SlideRef,
 } from './deck';
 export { snapshotNode, type NodeSnapshot } from './snapshot';
-export { getSlideAt, slidePath, closestSlide, slideTitle, isStack, type SlidePath } from './slides';
+export {
+  getSlideAt,
+  slidePath,
+  closestSlide,
+  slideTitle,
+  slideHeading,
+  isStack,
+  type SlidePath,
+} from './slides';
 export {
   createStarterDeck,
   escapeHtml,
@@ -46,6 +54,90 @@ export {
   type PushOptions,
 } from './history';
 export { readStyleProps, writeStyleProps } from './style';
+export { sanitizeFragment } from './sanitize';
+export {
+  FRAGMENT_EFFECTS,
+  getFragmentEffect,
+  setFragmentEffect,
+  isList,
+  isListOneByOne,
+  setListOneByOne,
+  fragmentSteps,
+  setFragmentOrder,
+  codeLineSteps,
+  stepLabel,
+  animStepLabel,
+  type FragmentEffect,
+  type Step,
+  type StepItem,
+} from './fragments';
+export { findNotes, setNotesHtml, type SlideNotes } from './notes';
+export { insertChildIndented, formatSlide, lineIndent } from './format';
+export {
+  getSlideNumberStyle,
+  setSlideNumberStyle,
+  PLAIN_SLIDE_NUMBER_CSS,
+  type SlideNumberStyle,
+} from './custom-css';
+export {
+  getRevealOptions,
+  setRevealOption,
+  REVEAL_OPTIONS,
+  type RevealOptionName,
+  type RevealOptionValue,
+  type RevealOptions,
+} from './reveal-config';
+export {
+  CODE_LANGUAGES,
+  codeElementOf,
+  isCodeBlock,
+  readCodeBlock,
+  writeCodeBlock,
+  trimCode,
+  isValidLineSteps,
+  type CodeBlock,
+} from './code';
+export { isMathBlock, readMathBlock, writeMathBlock, mathBlockText } from './math';
+export {
+  isAutoAnimateFromPrevious,
+  canAutoAnimate,
+  setAutoAnimateFromPrevious,
+  pairAutoAnimateElements,
+} from './auto-animate';
+export {
+  enablePlugins,
+  pluginStatus,
+  manualPluginInstructions,
+  DECK_PLUGINS,
+  HIGHLIGHT_STYLESHEET,
+  KATEX_LOCAL,
+  type DeckPlugin,
+  type DeckPluginId,
+  type PluginStatus,
+  type EnablePluginsResult,
+} from './reveal-init';
+export {
+  findThemeLink,
+  getTheme,
+  setTheme,
+  findCustomCssLink,
+  addCustomCssLink,
+  CUSTOM_CSS_PATH,
+  type RevealTheme,
+} from './theme';
+export {
+  parseTemplate,
+  instantiateTemplate,
+  slideToTemplate,
+  templateImages,
+  fillImagePlaceholder,
+  nameFromFile,
+  PLACEHOLDER_ATTR,
+  IMAGE_PLACEHOLDER_ATTR,
+  TEMPLATE_NAME_ATTR,
+  ASSET_NAME_ATTR,
+  type ParsedTemplate,
+} from './templates';
 export {
   positionableChildren,
   isPositioned,
@@ -55,9 +147,11 @@ export {
   readBox,
   setBox,
   setRotation,
+  MEDIA_UNCLAMPED,
   freezeSlide,
   paintOrder,
   changeZOrder,
+  setZOrder,
   uniqueId,
   renameIds,
   duplicateElement,
@@ -80,3 +174,6 @@ export {
   NEW_SLIDE_HTML,
   type MoveTarget,
 } from './slide-ops';
+export * from './anim-schema';
+export * from './svg-import';
+export * from './svg-anim-model';

@@ -23,7 +23,7 @@ Options:
 
 Config: ${XDG_CONFIG_HOME:-~/.config}/slidesmith/
   token           Claude subscription token from `claude setup-token` (chmod 600), optional
-  templates/      user slide templates (mounted read-only)
+  templates/      user slide templates (the editor can save slides here)
 EOF
 }
 
@@ -156,7 +156,7 @@ run_args=(
   --name "$NAME"
   --publish "127.0.0.1::$CONTAINER_PORT" # free port chosen by Docker, localhost only
   --volume "$DECK_DIR:/deck"
-  --volume "$CONFIG_DIR/templates:/config/templates:ro"
+  --volume "$CONFIG_DIR/templates:/config/templates" # user templates ("Save as template")
   --read-only
   --tmpfs "/tmp:rw,mode=1777"
   --cap-drop ALL

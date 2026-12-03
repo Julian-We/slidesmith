@@ -9,6 +9,9 @@ interface Props {
   leafCount: number;
   readOnly: boolean;
   onSelect: (path: number[]) => void;
+  /** Open the template picker for a new slide after / below `path`. */
+  onAddSlide: (where: { after: number[] } | { below: number[] }) => void;
+  onSaveTemplate: (path: number[]) => void;
 }
 
 /** Pointer offset (px) to the right that turns a drop into a vertical slide. */
@@ -29,7 +32,16 @@ interface DragState {
  * Drag a row to reorder (pointer > 24 px to the right → vertical), ⋯ menu for slide commands,
  * Alt+arrows to move, Delete to delete.
  */
-export function SlideList({ session, slides, currentPath, leafCount, readOnly, onSelect }: Props) {
+export function SlideList({
+  session,
+  slides,
+  currentPath,
+  leafCount,
+  readOnly,
+  onSelect,
+  onAddSlide,
+  onSaveTemplate,
+}: Props) {
   const current = currentPath.join('.');
   const listRef = useRef<HTMLOListElement>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -181,7 +193,19 @@ export function SlideList({ session, slides, currentPath, leafCount, readOnly, o
                   }}
                 >
                   <span className="num">{number}</span>
-                  <span className="title">{s.title}</span>
+                  {s.untitled ? (
+                    <span className="title muted">Untitled</span>
+                  ) : (
+                    <span className="title">{s.title}</span>
+                  )}
+                  {s.autoAnimate && (
+                    <span
+                      className="aa-mark"
+                      title="Auto-animates from the previous slide (Inspector → Animate → Slide)"
+                    >
+                      ↻
+                    </span>
+                  )}
                 </button>
                 {!readOnly && (
                   <button
@@ -201,7 +225,7 @@ export function SlideList({ session, slides, currentPath, leafCount, readOnly, o
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => run(() => session.addSlide(s.path))}
+                    onClick={() => run(() => onAddSlide({ after: s.path }))}
                   >
                     Add slide after
                   </button>
@@ -209,7 +233,7 @@ export function SlideList({ session, slides, currentPath, leafCount, readOnly, o
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={() => run(() => session.addVerticalSlide(s.path))}
+                      onClick={() => run(() => onAddSlide({ below: s.path }))}
                     >
                       Add vertical slide below
                     </button>
@@ -248,6 +272,15 @@ export function SlideList({ session, slides, currentPath, leafCount, readOnly, o
                       Move out of stack
                     </button>
                   )}
+                  {!s.isStack && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => run(() => onSaveTemplate(s.path))}
+                    >
+                      Save as template…
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"
@@ -273,7 +306,7 @@ export function SlideList({ session, slides, currentPath, leafCount, readOnly, o
         <button
           type="button"
           className="add-slide"
-          onClick={() => session.addSlide([currentPath[0] ?? slides.length - 1])}
+          onClick={() => onAddSlide({ after: [currentPath[0] ?? slides.length - 1] })}
         >
           + Slide
         </button>

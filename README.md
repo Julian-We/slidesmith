@@ -4,8 +4,9 @@ A local, browser-based editor for [reveal.js](https://revealjs.com) presentation
 and edits the deck in whichever folder you point it at. Decks stay plain reveal.js HTML that opens
 without slidesmith.
 
-> Status: Phase 0 (skeleton). The editor shows the deck folder status and a sample preview.
-> See `CLAUDE.md` for the spec and roadmap.
+> Status: Phase 4 of 8. Text editing, free positioning, images, slide management, templates,
+> themes, custom CSS, fragments, auto-animate, code, math and speaker notes work. See `CLAUDE.md`
+> for the spec and roadmap.
 
 ## Requirements
 
@@ -23,6 +24,112 @@ slidesmith ~/talks/my-deck   # first run builds the Docker image (a few minutes)
 
 The launcher binds the editor to `127.0.0.1` on a free port, opens your browser, and stops the
 container on Ctrl+C. Options: `--yes` (create the folder without asking), `--no-open`, `--rebuild` (force a rebuild; the image is rebuilt automatically when the slidesmith sources change, e.g. after `git pull`).
+
+### The inspector
+
+The sidebar on the right (toggle: "Inspector" in the toolbar) has four tabs:
+
+- **Design**: position, size and rotation of the selected element, align, arrange (front/back),
+  duplicate, delete, and alt text for images.
+- **Animate**: _Object_ sets the selected element's fragment effect, the SVG animations of a
+  selected SVG, and shows the slide's build order; _Slide_ has "Auto-animate from previous slide"
+  and the slide's transition. "▶ Play slide" plays all steps of the slide.
+- **Layers**: the slide's elements from front to back. Click one to select it; drag or use the
+  arrows to change what is drawn on top. With an SVG selected, its named groups are listed below.
+- **Setup**: deck-wide slide numbers, navigation arrows, progress bar and default transition
+  (written into your `Reveal.initialize({...})` call), and the current slide's background
+  colour or image. "Number style: Plain" shows the slide number in the theme's colours; it is a
+  marked block in `theme/custom.css` that you can adjust in the Custom CSS editor.
+
+Edit HTML, Custom CSS and the code editor open in the same place. In Edit HTML, **Format** puts
+each element on its own line (text inside paragraphs and code stays as it is).
+
+### Templates and themes
+
+- **New slides** come from a template: "+ Slide" (or "Add slide after" / "Add vertical slide below"
+  in a slide's ⋯ menu) opens a picker with previews in your deck's theme. Grey text on a new
+  slide is a _placeholder_: double-click it and type. Unfilled placeholders don't show when you
+  present. Double-click an image box (or drop an image onto it) to fill it.
+- **Save as template…** (slide ⋯ menu) stores the slide in `~/.config/slidesmith/templates/`.
+  Optionally its text becomes placeholders; its images are embedded, so the template works in
+  any deck (they are copied to that deck's `assets/` on insert). Delete templates in the picker.
+- **Theme**: the toolbar dropdown switches between the reveal.js themes (undoable).
+- **Custom CSS** opens an editor for the deck's `theme/custom.css`; changes are saved after a
+  second and show up in the preview right away.
+
+#### Template format
+
+You can also write templates by hand: one `.html` file in `~/.config/slidesmith/templates/` with
+exactly one `<section>`:
+
+```html
+<section data-template-name="Agenda">
+  <h2
+    data-placeholder="Title"
+    style="position: absolute; left: 120px; top: 80px; width: 1680px"
+  ></h2>
+  <ul style="position: absolute; left: 120px; top: 260px; width: 1680px">
+    <li data-placeholder="First item"></li>
+  </ul>
+  <div
+    data-ss-image-placeholder="Logo"
+    style="position: absolute; left: 1560px; top: 860px; width: 240px; height: 120px"
+  ></div>
+</section>
+```
+
+- `data-template-name`: the name in the picker (default: the file name).
+- `data-placeholder="Prompt"` on an empty text element: the prompt shown in the editor.
+- `data-ss-image-placeholder="Label"` on an empty, positioned `<div>`: an image box.
+- Positions are canvas pixels on 1920×1080 and are scaled for decks of another size.
+- Images can be data URIs (`data-asset-name="logo.png"` sets the file name in `assets/`).
+- Scripts, `on…` attributes and `javascript:` URLs are removed. A file without exactly one
+  `<section>` shows up greyed out in the picker, with the reason.
+
+### Steps, code, math and notes
+
+- **Fragments** (step-by-step reveals): select an element and pick an effect under Inspector →
+  Animate → Object → "Fragment"; for a list, tick "One by one". Purple numbers on the slide show
+  the order. The build order below it lists the steps: reorder them, let two appear together
+  ("With previous"), or click a step to see the slide at that point.
+- **Auto-animate**: duplicate a slide, move or change things, then tick "Auto-animate from
+  previous slide" under Inspector → Animate → Slide. Elements that match are linked with a
+  `data-id`; the slide list marks the slide with ↻.
+- **Code**: "Code" adds a highlighted code block; double-click it to edit the code, language, line
+  numbers and highlight steps (`1|2-3` highlights line 1, then lines 2–3, one click each).
+- **Math**: type `$x^2$` in any text for inline math (`\$` for a dollar sign), or use "Math" for
+  an equation block with a live preview. Math is stored as LaTeX and rendered by KaTeX (bundled,
+  works offline).
+- **Speaker notes**: the pane under the slide. While presenting, press **S** for reveal.js's
+  speaker view (notes, next slide, timer).
+
+Decks made by slidesmith load the needed reveal.js plugins (highlight, math, notes). For other
+decks, slidesmith offers to add them the first time you use one of these features: it copies the
+files into `lib/` and adds only the missing entries to your `Reveal.initialize({...})` call.
+
+### SVG figures and animation
+
+Add an `.svg` file like an image (Image button, drag and drop, paste, or an image box of the
+"SVG figure + caption" template). The original stays in `assets/`; the drawing is placed inline in
+the slide so its groups can be animated. Scripts, event handlers and external references are
+removed; everything else (including e.g. Affinity's own attributes) is kept. An SVG that is
+already on a slide as a picture gets **Make animatable** in Inspector → Animate.
+
+Name the groups in your drawing program (layer names become ids, e.g. `PGCs`). Then select the
+SVG, choose a layer (Inspector → Animate, or click it in Layers → SVG groups) and **+ Add
+animation**:
+
+- **Effects**: appear / disappear (fade or zoom), highlight (glow or dim the others), move, scale,
+  rotate, colour (fill/stroke), opacity. For a move, "Drag on canvas…" lets you drag the group to
+  its end position.
+- **Start**: on click (joins the build order, so it interleaves with text fragments and steps
+  backwards in reverse), with / after the previous step, or on slide entry (with a delay).
+- **One by one**: animates the group's elements one after another (stagger in ms).
+
+▶ next to a step previews it; "▶ Play slide" plays the whole slide. The animations are stored in
+`index.html` (a small JSON block per slide) and play in any browser without slidesmith through
+the bundled `lib/svg-anim/svg-anim.js` plugin. For decks not made by slidesmith, slidesmith asks
+once to add that plugin to `Reveal.initialize({...})`.
 
 ### AI features (optional)
 
