@@ -17,7 +17,8 @@ Opens <folder> in the slidesmith editor. The folder is created (after confirmati
 Options:
   -y, --yes       create the folder without asking
       --no-open   do not open the browser (just print the URL)
-      --rebuild   rebuild the Docker image before starting
+      --rebuild   rebuild the Docker image even if it is up to date
+              (it is rebuilt automatically when the slidesmith sources change)
   -h, --help      show this help
 
 Config: ${XDG_CONFIG_HOME:-~/.config}/slidesmith/
@@ -101,9 +102,23 @@ command -v docker >/dev/null 2>&1 || die "docker is not installed"
 command -v curl >/dev/null 2>&1 || die "curl is not installed"
 docker info >/dev/null 2>&1 || die "Docker is not running (start Docker Desktop or the docker service)"
 
-if [ "$REBUILD" -eq 1 ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  info "building image $IMAGE (first run or new version; this takes a few minutes)…"
-  docker build --build-arg "SLIDESMITH_VERSION=$VERSION" -t "$IMAGE" "$SLIDESMITH_HOME" >&2
+# Rebuild when the image is missing or was built from other sources (e.g. after `git pull`).
+SOURCE_HASH="$("$SLIDESMITH_HOME/scripts/source-hash.sh" "$SLIDESMITH_HOME")" ||
+  die "cannot compute the source checksum"
+reason=""
+if [ "$REBUILD" -eq 1 ]; then
+  reason="--rebuild"
+elif ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  reason="first run or new version"
+elif [ "$(docker image inspect --format '{{ index .Config.Labels "org.slidesmith.source-hash" }}' "$IMAGE")" != "$SOURCE_HASH" ]; then
+  reason="the slidesmith sources changed"
+fi
+if [ -n "$reason" ]; then
+  info "building image $IMAGE ($reason; this takes a few minutes)…"
+  docker build \
+    --build-arg "SLIDESMITH_VERSION=$VERSION" \
+    --build-arg "SLIDESMITH_SOURCE_HASH=$SOURCE_HASH" \
+    -t "$IMAGE" "$SLIDESMITH_HOME" >&2
 fi
 
 # ---- config + token ----

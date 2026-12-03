@@ -66,27 +66,58 @@ const HTML_NS = 'http://www.w3.org/1999/xhtml';
  * already starts with a newline, so the serialized output re-parses to the same text.
  * Returns a function that undoes the change.
  */
-function protectLeadingNewlines(doc: Document): () => void {
+function protectLeadingNewlines(start: ParentNode, includeSelf = false): () => void {
   const touched: Text[] = [];
+  const protect = (el: Element) => {
+    if (el.namespaceURI !== HTML_NS || !NEWLINE_EATING_ELEMENTS.has(el.localName)) return;
+    const first = el.firstChild;
+    if (first && first.nodeType === 3 && (first as Text).data.startsWith('\n')) {
+      (first as Text).data = `\n${(first as Text).data}`;
+      touched.push(first as Text);
+    }
+  };
   const visit = (root: ParentNode) => {
     for (const el of Array.from(root.querySelectorAll('pre, textarea, listing, template'))) {
-      if (el.namespaceURI !== HTML_NS) continue;
-      if (el.localName === 'template') {
+      if (el.localName === 'template' && el.namespaceURI === HTML_NS) {
         visit((el as HTMLTemplateElement).content);
         continue;
       }
-      if (!NEWLINE_EATING_ELEMENTS.has(el.localName)) continue;
-      const first = el.firstChild;
-      if (first && first.nodeType === 3 && (first as Text).data.startsWith('\n')) {
-        (first as Text).data = `\n${(first as Text).data}`;
-        touched.push(first as Text);
-      }
+      protect(el);
     }
   };
-  visit(doc);
+  if ((start as Node).nodeType === 1) {
+    // Only the root's own start tag eats a newline when re-parsed as part of outerHTML; assigning
+    // `innerHTML` to a <pre> does not, so the root is protected only for outerHTML.
+    if (includeSelf) protect(start as Element);
+    if ((start as Element).localName === 'template') visit((start as HTMLTemplateElement).content);
+  }
+  visit(start);
   return () => {
     for (const text of touched) text.data = text.data.slice(1);
   };
+}
+
+/**
+ * `el.innerHTML`, but safe to assign back with `innerHTML =` without losing a leading newline in
+ * `<pre>`/`<textarea>` (see {@link serializeDeck}). Use for snapshots and the HTML editor.
+ */
+export function innerHtmlOf(el: Element): string {
+  const restore = protectLeadingNewlines(el);
+  try {
+    return el.innerHTML;
+  } finally {
+    restore();
+  }
+}
+
+/** `el.outerHTML` with the same leading-newline protection as {@link innerHtmlOf}. */
+export function outerHtmlOf(el: Element): string {
+  const restore = protectLeadingNewlines(el, true);
+  try {
+    return el.outerHTML;
+  } finally {
+    restore();
+  }
 }
 
 function serializeDoctype(dt: DocumentType): string {
@@ -100,6 +131,8 @@ function serializeDoctype(dt: DocumentType): string {
 export interface SlideRef {
   h: number;
   v: number;
+  /** `[h]` for top-level slides and stacks, `[h, v]` inside a vertical stack. */
+  path: [number] | [number, number];
   element: HTMLElement;
   /** True for a horizontal `<section>` that only groups vertical slides. */
   isStack: boolean;
@@ -121,11 +154,13 @@ export function listSlides(doc: Document): SlideRef[] {
   childSections(container).forEach((section, h) => {
     const vertical = childSections(section);
     if (vertical.length === 0) {
-      result.push({ h, v: 0, element: section, isStack: false });
+      result.push({ h, v: 0, path: [h], element: section, isStack: false });
       return;
     }
-    result.push({ h, v: 0, element: section, isStack: true });
-    vertical.forEach((child, v) => result.push({ h, v, element: child, isStack: false }));
+    result.push({ h, v: 0, path: [h], element: section, isStack: true });
+    vertical.forEach((child, v) =>
+      result.push({ h, v, path: [h, v], element: child, isStack: false }),
+    );
   });
   return result;
 }

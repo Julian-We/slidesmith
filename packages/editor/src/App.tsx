@@ -1,53 +1,57 @@
-import { useEffect, useState } from 'react';
-import { api, type DeckStatus, type Health } from './api';
+import { useEffect, useSyncExternalStore } from 'react';
+import { api } from './api';
+import { CreateDeck } from './components/CreateDeck';
+import { Editor } from './components/Editor';
+import { DeckSession } from './session/DeckSession';
 
-type State =
-  | { kind: 'loading' }
-  | { kind: 'error'; message: string }
-  | { kind: 'ready'; health: Health; deck: DeckStatus };
+const session = new DeckSession(api);
 
-/** Phase 0 placeholder: shows the deck folder status and a live preview of the sample deck. */
 export function App() {
-  const [state, setState] = useState<State>({ kind: 'loading' });
+  const snap = useSyncExternalStore(session.subscribe, session.getSnapshot);
 
   useEffect(() => {
-    Promise.all([api.health(), api.deck()])
-      .then(([health, deck]) => setState({ kind: 'ready', health, deck }))
-      .catch((err: unknown) => setState({ kind: 'error', message: String(err) }));
+    void session.load();
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!session.hasUnsavedChanges) return;
+      void session.saveNow();
+      e.preventDefault();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
 
+  useEffect(() => {
+    document.title = snap.title ? `${snap.title} · slidesmith` : 'slidesmith';
+  }, [snap.title]);
+
+  switch (snap.screen) {
+    case 'loading':
+      return <Message title="Loading…" />;
+    case 'error':
+      return (
+        <Message title="Cannot reach the slidesmith server" detail={snap.error ?? undefined} />
+      );
+    case 'create':
+      return <CreateDeck session={session} status={snap.deckStatus!} />;
+    case 'not-reveal':
+      return (
+        <Message
+          title="This folder's index.html is not a reveal.js presentation"
+          detail={`${snap.deckStatus?.hostPath ?? ''}/index.html has no <div class="reveal"><div class="slides">. slidesmith leaves it untouched.`}
+        />
+      );
+    case 'ready':
+      return <Editor session={session} snap={snap} />;
+  }
+}
+
+function Message({ title, detail }: { title: string; detail?: string }) {
   return (
-    <div className="app">
-      <header className="topbar">
-        <strong>slidesmith</strong>
-        {state.kind === 'ready' && <span className="muted">v{state.health.version}</span>}
-      </header>
-      <main className="content">
-        <section className="panel" aria-label="Deck folder">
-          <h2>Deck folder</h2>
-          {state.kind === 'loading' && <p className="muted">Loading…</p>}
-          {state.kind === 'error' && (
-            <p className="error">Cannot reach the server: {state.message}</p>
-          )}
-          {state.kind === 'ready' && (
-            <dl>
-              <dt>Folder</dt>
-              <dd>
-                <code>{state.deck.hostPath}</code>
-              </dd>
-              <dt>index.html</dt>
-              <dd data-testid="has-index">
-                {state.deck.hasIndex ? 'found' : 'not found (empty folder: new deck in Phase 1)'}
-              </dd>
-              <dt>Writable</dt>
-              <dd>{state.deck.writable ? 'yes' : 'no'}</dd>
-            </dl>
-          )}
-        </section>
-        <section className="preview" aria-label="Preview">
-          <iframe title="Sample deck preview" src="/sample/index.html" />
-        </section>
-      </main>
+    <div className="center-screen">
+      <div className="card">
+        <h1>{title}</h1>
+        {detail && <p className="muted">{detail}</p>}
+      </div>
     </div>
   );
 }

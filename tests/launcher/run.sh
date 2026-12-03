@@ -24,6 +24,35 @@ cleanup() {
 trap cleanup EXIT
 
 echo "launcher integration test (deck: $deck)"
+
+# ---- source checksum (decides when the launcher rebuilds the image) ----
+src="$work/src"
+mkdir -p "$src/packages/app/src" "$src/packages/app/test" "$src/packages/app/node_modules"
+echo 'FROM scratch' >"$src/Dockerfile"
+echo '{}' >"$src/package.json"
+echo 'a' >"$src/packages/app/src/a.ts"
+echo 't' >"$src/packages/app/test/a.test.ts"
+echo 'm' >"$src/packages/app/node_modules/m.js"
+echo 'r' >"$src/README.md"
+hash0="$("$repo/scripts/source-hash.sh" "$src")"
+echo 't2' >"$src/packages/app/test/a.test.ts"
+echo 'm2' >"$src/packages/app/node_modules/m.js"
+echo 'r2' >"$src/README.md"
+if [ "$("$repo/scripts/source-hash.sh" "$src")" = "$hash0" ]; then
+  ok "checksum ignores tests, node_modules and docs"
+else
+  bad "checksum changed for a test/doc/node_modules edit"
+fi
+echo 'a2' >"$src/packages/app/src/a.ts"
+hash1="$("$repo/scripts/source-hash.sh" "$src")"
+mv "$src/packages/app/src/a.ts" "$src/packages/app/src/b.ts"
+hash2="$("$repo/scripts/source-hash.sh" "$src")"
+if [ "$hash1" != "$hash0" ] && [ "$hash2" != "$hash1" ]; then
+  ok "checksum changes when a source file is edited or renamed"
+else
+  bad "checksum did not change for a source edit/rename"
+fi
+
 "$repo/bin/slidesmith" --yes --no-open "$deck" >"$log" 2>&1 &
 launcher_pid=$!
 
@@ -40,6 +69,14 @@ if [ -z "$url" ]; then
   exit 1
 fi
 ok "launcher started at $url"
+
+version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$repo/package.json" | head -n 1)"
+label="$(docker image inspect --format '{{ index .Config.Labels "org.slidesmith.source-hash" }}' "slidesmith:$version")"
+if [ "$label" = "$("$repo/scripts/source-hash.sh")" ]; then
+  ok "image is labelled with the current source checksum (next start won't rebuild)"
+else
+  bad "image label '$label' does not match the source checksum"
+fi
 
 if [ -d "$deck" ]; then ok "missing folder was created with --yes"; else bad "deck folder not created"; fi
 
@@ -63,17 +100,45 @@ esac
 
 if curl -fsS -o /dev/null "${url}"; then ok "editor page served"; else bad "editor page not served"; fi
 
+# Create a deck and save an edit through the API, as the editor does.
+json_field() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s)[process.argv[1]]))' "$1"; }
+created="$(curl -fsS -X POST -H 'content-type: application/json' -d '{"title":"Launcher test"}' "${url}api/deck/create")"
+version="$(printf '%s' "$created" | json_field version)"
+if grep -q '<h1>Launcher test</h1>' "$deck/index.html" && [ -f "$deck/lib/reveal/reveal.js" ]; then
+  ok "deck created: index.html and lib/ on disk"
+else
+  bad "deck not created: $created"
+fi
+edited="$(printf '%s' "$created" | json_field html | sed 's#<h1>Launcher test</h1>#<h1>Edited</h1>#')"
+body="$(EDITED="$edited" VERSION="$version" node -e 'console.log(JSON.stringify({html: process.env.EDITED, baseVersion: process.env.VERSION}))')"
+if curl -fsS -o /dev/null -X PUT -H 'content-type: application/json' -d "$body" "${url}api/deck/source" &&
+  grep -q '<h1>Edited</h1>' "$deck/index.html"; then
+  ok "saved edit is on disk"
+else
+  bad "saved edit not on disk"
+fi
+if curl -fsS -o /dev/null -X PUT -H 'content-type: application/json' -d "$body" "${url}api/deck/source" 2>/dev/null; then
+  bad "stale save was accepted"
+else
+  ok "stale save rejected (conflict)"
+fi
+if curl -fsS -o /dev/null -H 'Host: evil.example' "${url}api/health" 2>/dev/null; then
+  bad "foreign Host header accepted"
+else
+  ok "foreign Host header rejected"
+fi
+
 name="$(docker ps --format '{{.Names}}' --filter 'name=^slidesmith-' | head -n 1)"
 docker exec "$name" sh -c 'echo probe > /deck/ownership-probe.txt'
-if [ "$(uname -s)" = "Darwin" ]; then
-  owner="$(stat -f '%u' "$deck/ownership-probe.txt")"
-else
-  owner="$(stat -c '%u' "$deck/ownership-probe.txt")"
-fi
-if [ "$owner" = "$(id -u)" ]; then
+owner_of() { if [ "$(uname -s)" = "Darwin" ]; then stat -f '%u' "$1"; else stat -c '%u' "$1"; fi; }
+wrong=""
+for f in ownership-probe.txt index.html lib/reveal/reveal.js theme/custom.css assets; do
+  [ "$(owner_of "$deck/$f")" = "$(id -u)" ] || wrong="$wrong $f"
+done
+if [ -z "$wrong" ]; then
   ok "files written in the container are owned by the host user"
 else
-  bad "file owner uid $owner, expected $(id -u)"
+  bad "files not owned by uid $(id -u):$wrong"
 fi
 
 if docker exec "$name" sh -c 'touch /app/x' 2>/dev/null; then

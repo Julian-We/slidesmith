@@ -54,15 +54,16 @@ my-deck/
   index.html          # the reveal.js presentation (source of truth)
   assets/             # images and other media added via the editor
   theme/custom.css    # optional user CSS
-  lib/                # pinned reveal.js + plugins + KaTeX + svg-anim runtime (~2–3 MB),
+  lib/                # pinned reveal.js + plugins + KaTeX + svg-anim runtime (~4.5 MB),
                       # so index.html opens offline from disk without slidesmith
 ```
 - **No `.slidesmith/` folder.** Any metadata the app needs lives in `index.html`.
-- The server copies/refreshes `lib/` from its vendored copy when it creates or opens a deck.
+- The server copies missing `lib/` files from its vendored copy when it creates a deck or when the user adopts the bundled reveal.js. It never overwrites existing files (upgrade policy: see Open decisions).
 
 ### Visual editor with free positioning
 - reveal.js scales a fixed-size slide canvas (`width`/`height` config). Free positioning must use coordinates relative to that canvas (absolute positioning inside the slide) so layouts scale correctly in presentation mode.
-- Default canvas: **1920×1080 (16:9)**; reveal config `width: 1920, height: 1080, center: false`. Positioned elements use `position:absolute; left/top/width/height` in canvas pixels. May become a per-deck setting later.
+- Default canvas: **1920×1080 (16:9)**; reveal config `width: 1920, height: 1080, center: false`. Positioned elements use `position:absolute; left/top/width` in canvas pixels (whole px); images and other media also store `height`, text elements keep `height: auto` so they grow with their text. Rotation is `transform: rotate(Ndeg)`; stacking order is `z-index` (never DOM order, which decides fragment and reading order). May become a per-deck setting later.
+- slidesmith edits inline `style` attributes as text and only touches the declarations it owns (`position, left, top, width, height, transform, z-index`, plus `max-width/max-height: none` on positioned media); everything else in the attribute stays byte for byte.
 - Edited slides must still be valid reveal.js markup; fragments, auto-animate (`data-auto-animate`, `data-id`), and notes must survive editing.
 
 ### HTML round-tripping
@@ -141,7 +142,7 @@ Typical use: a scientific illustration (e.g. an embryo drawn in Affinity) where 
 | Dev (server :3000 + Vite :5173, deck in `./dev-deck`) | `npm run dev` |
 | Build everything (+ vendor copy into `build/vendor`) | `npm run build` |
 | Unit tests | `npm test` |
-| Browser tests (Playwright) | `npm run test:e2e` |
+| Browser tests (builds first; Playwright, 3 browsers) | `npm run test:e2e` (one browser: `npx playwright test --project=chromium`) |
 | Lint + format check + typecheck | `npm run lint` |
 | Shell lint (needs `shellcheck`) | `npm run lint:sh` |
 | Docker image | `npm run docker:build` (tag `slidesmith:<version>`) |
@@ -156,15 +157,21 @@ bin/slidesmith            # launcher (bash 3.2-compatible)
 install.sh                # symlinks the launcher into ~/.local/bin
 Dockerfile                # multi-stage; runtime runs as non-root, read-only root fs
 packages/
-  deck-core/              # parse/serialize, slide listing, DOM snapshots (isomorphic)
+  deck-core/              # parse/serialize, slide listing, DOM snapshots, style.ts (inline-style
+                          # text editing), layout.ts (boxes, freeze, z-order, align, duplicate),
+                          # slide-ops.ts (add/duplicate/delete/move slides), history (isomorphic)
   svg-anim/               # matrix + geometry helpers → reveal plugin in Phase 5; dist/svg-anim.js
-  server/                 # Fastify app (src/app.ts), config, spike-ai.ts, static/sample deck
-  editor/                 # React + Vite SPA
-scripts/                  # copy-vendor.mjs, dev.mjs, spike-ai.sh
+  server/                 # Fastify app (src/app.ts), deck-files.ts (all disk writes), config, spike-ai.ts
+  editor/                 # React + Vite SPA: session/DeckSession.ts (model, history, autosave),
+                          # preview/PreviewController.ts (iframe preview + inline editing),
+                          # preview/SelectionController.ts (Moveable selection/drag/resize/rotate),
+                          # preview/geometry.ts, components/ (Toolbar, SelectionBar, SlideList, …)
+scripts/                  # copy-vendor.mjs, dev.mjs, spike-ai.sh, source-hash.sh (image rebuild check)
 templates/                # built-in templates (Phase 3)
 tests/
   fixtures/               # embryo.svg, decks/*.html (kitchen-sink, minimal, malformed)
-  e2e/                    # Playwright specs + spike pages + static server
+  e2e/                    # Playwright specs + spike pages + static server;
+                          # e2e/editor/ runs the real built server with a temp deck folder per test
   launcher/run.sh         # launcher integration test
 ```
 Unit tests live next to each package in `packages/*/test/*.test.ts`.
@@ -185,6 +192,20 @@ Unit tests live next to each package in `packages/*/test/*.test.ts`.
 - **SVG transforms:** a CSS transform on an SVG element *replaces* its `transform` attribute, so animation keyframes are explicit `matrix()` values = `translate(Δ) · base` with `transform-box: view-box; transform-origin: 0 0`. Use `getCTM()` (relative to the root `<svg>`), never `getScreenCTM()`.
 - **Firefox** includes strokes in `getBoundingClientRect()` for SVG elements (Chromium/WebKit don't). For geometry, use `getBBox()` + CTMs, not client rects.
 - **embryo.svg:** the `PGCs` children have no ids; give them stable generated ids at import (e.g. `svgN-PGCs--1`). There is no gut path; motion along the gut needs a path the user draws or the AI proposes.
+- **Vendored layout:** `lib/reveal/` (reveal.js `dist/` without `.mjs`/typings) and `lib/katex/dist/` (reveal's math plugin loads `<local>/dist/katex.min.css` etc.; only `woff2` fonts, `auto-render`, `mhchem`). About 4.5 MB, mostly theme CSS with embedded fonts.
+- **Server security:** requests are only served for `Host` = `127.0.0.1`/`localhost`/`[::1]` (blocks DNS rebinding); non-GET requests with a foreign `Origin` or `Sec-Fetch-Site: cross-site` get 403 (CSRF); only JSON bodies are parsed. All disk writes go through `deck-files.ts`: paths are resolved inside the deck folder and every component is `lstat`-checked (no writes through symlinks); `index.html` is written atomically (temp file + rename, file mode kept); `lib/` files are copied with `COPYFILE_EXCL` (never overwritten).
+- **Saving:** `PUT /api/deck/source {html, baseVersion, force?}`; the version is the SHA-256 of the file bytes. A different on-disk version → 409 and a Reload/Overwrite banner. Writes are serialized server-side.
+- **Editor model:** the editor keeps an inert `DOMParser` document as the source of truth; the preview iframe (`srcdoc`) renders a clone with `<base href="/deck/">`, a `data-ss-node` id on every element (mapping back to the model), and a shim after the reveal.js `<script>` that forces `hash:false, fragments:false, transition:'none'` and resolves `window.__slidesmithReady`. Decks loading reveal.js from elsewhere get `/vendor/reveal/` in the preview only. The preview is never serialized.
+- **Inline editing:** leaf text blocks (`findEditableBlocks`) become `contenteditable`; edits are cleaned (`cleanEditedHtml`: original attributes restored, browser-added `span`/`font`/trailing `<br>` removed) and committed after 1 s idle, on blur, before undo and on slide change. reveal 6 ignores its shortcuts while a contenteditable has focus. Undo entries: `slide` (one slide's inner HTML, patched in place), `slides` (the `.slides` container, preview rebuilt), `document` (whole file, e.g. adopting bundled reveal.js).
+- **Playwright on macOS:** `End` does not move the caret in Firefox/WebKit; tests set the selection directly (`caretNearEnd`).
+- **Moveable in the preview:** the UMD build is served as `/preview/moveable.min.js` (Vite plugin, preview only) and injected into the `srcdoc`; `new Moveable(iframeBody)` runs inside the scaled document, so deltas come out in canvas px. Its gesture library only treats events whose type contains "mouse" as mouse input, so selection listens to `mousedown` (capture) and never calls `preventDefault()` (text selection is blocked with `user-select` instead). Selecting and dragging in one press: `dragStart(e)` right after `waitToChangeTarget()` resolves (an extra animation frame loses quick drags in WebKit), and only while the button is still down (otherwise the drag stays active and the element follows the mouse). Moveable's property getters return the *rendered* props, which lag behind the setters, so `SelectionController` compares against the values it last set. Snapping uses `.slides` (exactly width×height) as the canvas, not the slide `<section>`. Moveable's rotation cursor (`alias`, the shortcut arrow on macOS) is replaced by an SVG rotate cursor in the preview CSS. Tests reach the instance as `window.__slidesmithMoveable`.
+- **Freeze measuring:** `left/top` = `offsetLeft/Top` − margin (layout values, unaffected by reveal's scale); `width/height` = the resolved computed value for the element's `box-sizing`, rounded **up** so text doesn't re-wrap. Pinning happens in the preview on press; the deck gets freeze + final box in one undo step on release (a click without movement reverts the pin).
+- **Theme size limit on media:** every reveal.js theme has `.reveal img, video, iframe { max-width: 95%; max-height: 95% }`, relative to the slide `<section>`, which with `center: false` is only as tall as its flow content (0 px once everything is positioned). Positioned media therefore get `max-width: none; max-height: none` (on insert, `setBox`, and for already positioned media when a slide is frozen); without it images are squashed or vanish.
+- **srcdoc + `<base>`:** browsers fetch a srcdoc document's stylesheets/scripts once before applying `<base>` (root-relative 404s), so the preview copy rewrites relative `link[href]`/`script[src]` to `/deck/…`.
+- **Assets:** `POST /api/assets` (`application/octet-stream`, file name URI-encoded in `x-slidesmith-filename`): name sanitized, extension allowlist + magic-byte check, written with `wx` via `deckPath()`, same name + same bytes → reused, otherwise `-2`, `-3`…. `.svg` files under `/deck/` are served with `Content-Security-Policy: sandbox; default-src 'none'; …`. `GET /api/deck/version` serves the focus check.
+- **e2e:** every editor test fails on an uncaught page error (auto fixture `failOnPageErrors`).
+- **Synthetic paste:** only Chromium passes files in a constructed `ClipboardEvent`; the paste e2e step runs in Chromium only.
+- **Image rebuilds:** `scripts/source-hash.sh` hashes the build inputs (Dockerfile, package files, root tsconfigs, `packages/` without `node_modules`/`dist`/`test`, `scripts/`, `templates/`; paths + contents, ~0.4 s). The image carries it as label `org.slidesmith.source-hash` (build arg `SLIDESMITH_SOURCE_HASH`, set by the launcher and `npm run docker:build`); the launcher rebuilds when the label differs. If the Dockerfile starts using other files, add them to the script.
 - **Docker image:** npm installs both the glibc and musl Claude Code binaries; the Dockerfile removes the musl one (image ~1.1 GB, of which ~380 MB is the CLI).
 
 ## Testing & quality
@@ -208,6 +229,7 @@ Unit tests live next to each package in `packages/*/test/*.test.ts`.
 - Built-in template list and user template format (Phase 3; tentative: title, section header, bullets, two-column, image+caption, code, quote, SVG figure+caption, blank; one `.html` file per user template with a `<section>` and `data-placeholder` markers)
 - JSON schema details of the `ss-anim` animation format (Phase 5)
 - Per-deck slide size setting (later)
+- `lib/` upgrade policy when slidesmith's pinned reveal.js version changes (overwrite our own `lib/` files? ask)
 
 ## Decisions log
 - 2026-12-01: Initial product decisions captured above.
@@ -220,3 +242,15 @@ Unit tests live next to each package in `packages/*/test/*.test.ts`.
 - 2026-12-02: **SVG animation engine:** Web Animations API + our own zero-dependency `svg-anim` reveal plugin (not GSAP: licence; not anime.js: extra dependency).
 - 2026-12-02: **Animation storage:** one `<script type="application/json" class="ss-anim">` block per `<section>`.
 - 2026-12-02: **Templates:** list and format decided in Phase 3.
+- 2026-12-02: **Phase 1 text editing:** inline on the slide in the live reveal.js preview (contenteditable text blocks); the preview iframe is the editing surface.
+- 2026-12-02: **Per-slide HTML source editor** (CodeMirror 6) included from Phase 1 as an escape hatch, also the only way to add slides before Phase 2.
+- 2026-12-02: **Decks not made by slidesmith** (reveal.js from a CDN or another path): offer once to switch to the bundled reveal.js (copy `lib/`, rewrite only the reveal `<link>`/`<script>` tags; undoable). Until accepted, only the preview swaps in the bundled copy in memory. A "keep as is" answer is remembered in the browser, not written to the deck.
+- 2026-12-02: **Default theme for new decks:** reveal.js `white`.
+- 2026-12-03: **Flow → free positioning:** the first drag on a slide freezes the whole slide: every top-level element becomes `position:absolute` exactly where it rendered (one undo step). Slides never dragged keep their flow HTML.
+- 2026-12-03: **Selection model:** click selects (drag from anywhere on the element, handles to resize/rotate); double-click or Enter edits text; Esc goes back to selection. Selectable: top-level children of a slide (not notes/script/style/template/nested sections).
+- 2026-12-03: **Slide sidebar:** text list with drag-to-reorder (into/out of vertical stacks), keyboard moves, Add / Add vertical / Duplicate / Delete. Thumbnails deferred to Phase 8.
+- 2026-12-03: **Phase 2 extras:** snap guides, z-order + duplicate, multi-select (with align), rotation.
+- 2026-12-03: **Images:** added via picker, drop or paste; stored as `assets/<sanitized original name>` (same name + same content → reused; different content → `-2`, `-3`…); png/jpg/gif/webp/avif/svg. SVG goes in as `<img>` until the Phase 5 inline import. Unused assets are never deleted automatically.
+- 2026-12-03: **New slide content:** `<section><h2>New slide</h2></section>` until the Phase 3 template picker. Duplicating renames plain `id`s (`-2`); `data-id` is kept for duplicated slides (auto-animate) and renamed for elements duplicated on the same slide. Deleting a slide needs no confirmation (undoable); the last slide can't be deleted; a stack left with one slide is unwrapped only if the stack `<section>` has no attributes.
+- 2026-12-03: **Outside changes:** the editor checks the file version when its tab regains focus and shows the conflict banner right away.
+- 2026-12-03: **Auto-rebuild:** the launcher rebuilds the Docker image whenever the slidesmith sources changed since it was built (checksum label), not only on a version change; `--rebuild` forces it.

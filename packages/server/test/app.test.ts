@@ -1,13 +1,25 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { loadConfig } from '../src/config';
+import { versionOf } from '../src/deck-files';
 
 const dirs: string[] = [];
-function tempDeck(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'slidesmith-deck-'));
+function tempDir(prefix = 'slidesmith-deck-'): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
   dirs.push(dir);
   return dir;
 }
@@ -18,28 +30,62 @@ afterEach(() => {
   }
 });
 
-async function appFor(deckDir: string) {
+/** A small fake vendor folder with the same layout as build/vendor. */
+function fakeVendor(): string {
+  const v = tempDir('slidesmith-vendor-');
+  mkdirSync(join(v, 'reveal/theme'), { recursive: true });
+  writeFileSync(join(v, 'reveal/reveal.js'), '/* reveal */');
+  writeFileSync(join(v, 'reveal/reveal.css'), '/* css */');
+  writeFileSync(join(v, 'reveal/theme/white.css'), '/* white */');
+  writeFileSync(join(v, 'versions.json'), JSON.stringify({ 'reveal.js': '6.0.2' }));
+  return v;
+}
+
+async function appFor(deckDir: string, vendorDir = fakeVendor()) {
   return buildApp(
-    loadConfig({ SLIDESMITH_DECK_DIR: deckDir, SLIDESMITH_HOST_DECK_PATH: '/host/deck' }),
+    loadConfig({
+      SLIDESMITH_DECK_DIR: deckDir,
+      SLIDESMITH_HOST_DECK_PATH: '/host/deck',
+      SLIDESMITH_VENDOR_DIR: vendorDir,
+    }),
   );
 }
 
-describe('server API', () => {
-  it('reports health and version', async () => {
-    const app = await appFor(tempDeck());
+const json = (body: unknown) => ({
+  headers: { 'content-type': 'application/json' },
+  payload: JSON.stringify(body),
+});
+
+describe('status and static serving', () => {
+  it('reports health, version and the bundled reveal.js version', async () => {
+    const app = await appFor(tempDir());
     const res = await app.inject({ url: '/api/health' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ ok: true, version: '0.1.0' });
+    expect(res.json()).toEqual({ ok: true, version: '0.1.0', reveal: '6.0.2' });
   });
 
   it('reports an empty deck folder', async () => {
-    const app = await appFor(tempDeck());
+    const app = await appFor(tempDir());
     const res = await app.inject({ url: '/api/deck' });
-    expect(res.json()).toEqual({ hostPath: '/host/deck', hasIndex: false, writable: true });
+    expect(res.json()).toEqual({
+      hostPath: '/host/deck',
+      hasIndex: false,
+      isEmpty: true,
+      writable: true,
+    });
+  });
+
+  it('ignores dotfiles for emptiness but notices other files', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, '.DS_Store'), '');
+    const app = await appFor(dir);
+    expect((await app.inject({ url: '/api/deck' })).json().isEmpty).toBe(true);
+    writeFileSync(join(dir, 'notes.txt'), 'x');
+    expect((await app.inject({ url: '/api/deck' })).json().isEmpty).toBe(false);
   });
 
   it('detects index.html and serves deck files, but never dotfiles', async () => {
-    const dir = tempDeck();
+    const dir = tempDir();
     writeFileSync(join(dir, 'index.html'), '<!doctype html><title>x</title>');
     writeFileSync(join(dir, '.secret'), 'nope');
     const app = await appFor(dir);
@@ -53,22 +99,314 @@ describe('server API', () => {
 
   it('reports a read-only deck folder', async () => {
     if (process.getuid?.() === 0) return; // root can always write
-    const dir = tempDeck();
+    const dir = tempDir();
     chmodSync(dir, 0o555);
     const app = await appFor(dir);
     expect((await app.inject({ url: '/api/deck' })).json().writable).toBe(false);
   });
 
   it('serves the built-in sample deck', async () => {
-    const app = await appFor(tempDeck());
+    const app = await appFor(tempDir());
     const res = await app.inject({ url: '/sample/index.html' });
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain('class="reveal"');
   });
 
   it('returns JSON 404 for unknown API routes', async () => {
-    const app = await appFor(tempDeck());
+    const app = await appFor(tempDir());
     const res = await app.inject({ url: '/api/nope', headers: { accept: 'text/html' } });
     expect(res.statusCode).toBe(404);
+  });
+
+  it('rejects writes from other origins (CSRF) but allows the editor itself', async () => {
+    const app = await appFor(tempDir());
+    const post = (headers: Record<string, string>) =>
+      app.inject({ method: 'POST', url: '/api/deck/lib', headers });
+    expect((await post({ origin: 'https://evil.example' })).statusCode).toBe(403);
+    expect((await post({ origin: 'null' })).statusCode).toBe(403);
+    expect((await post({ 'sec-fetch-site': 'cross-site' })).statusCode).toBe(403);
+    expect((await post({ origin: 'http://127.0.0.1:51234' })).statusCode).toBe(200);
+    expect((await post({})).statusCode).toBe(200);
+  });
+
+  it('rejects requests for other host names (DNS rebinding)', async () => {
+    const app = await appFor(tempDir());
+    for (const host of ['evil.example', 'evil.example:3000', '127.0.0.1.evil.example']) {
+      expect((await app.inject({ url: '/api/health', headers: { host } })).statusCode).toBe(403);
+    }
+    for (const host of ['127.0.0.1:51234', 'localhost:3000', 'localhost', '[::1]:8080']) {
+      expect((await app.inject({ url: '/api/health', headers: { host } })).statusCode).toBe(200);
+    }
+  });
+});
+
+describe('deck creation', () => {
+  it('creates index.html, lib/, assets/ and theme/custom.css', async () => {
+    const dir = tempDir();
+    const app = await appFor(dir);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/deck/create',
+      ...json({ title: 'My Talk' }),
+    });
+    expect(res.statusCode).toBe(201);
+    const { html, version } = res.json();
+    expect(html).toContain('<h1>My Talk</h1>');
+    expect(readFileSync(join(dir, 'index.html'), 'utf8')).toBe(html);
+    expect(version).toBe(versionOf(html));
+    expect(readFileSync(join(dir, 'lib/reveal/reveal.js'), 'utf8')).toBe('/* reveal */');
+    expect(existsSync(join(dir, 'lib/versions.json'))).toBe(true);
+    expect(statSync(join(dir, 'assets')).isDirectory()).toBe(true);
+    expect(readFileSync(join(dir, 'theme/custom.css'), 'utf8')).toContain('--r-main-font-size');
+  });
+
+  it('refuses to overwrite an existing index.html', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'index.html'), 'mine');
+    const app = await appFor(dir);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/deck/create',
+      ...json({ title: 'x' }),
+    });
+    expect(res.statusCode).toBe(409);
+    expect(readFileSync(join(dir, 'index.html'), 'utf8')).toBe('mine');
+  });
+
+  it('keeps existing custom.css and lib files', async () => {
+    const dir = tempDir();
+    mkdirSync(join(dir, 'theme'));
+    writeFileSync(join(dir, 'theme/custom.css'), '/* mine */');
+    mkdirSync(join(dir, 'lib/reveal'), { recursive: true });
+    writeFileSync(join(dir, 'lib/reveal/reveal.js'), '/* my reveal */');
+    const app = await appFor(dir);
+    await app.inject({ method: 'POST', url: '/api/deck/create', ...json({ title: 'x' }) });
+    expect(readFileSync(join(dir, 'theme/custom.css'), 'utf8')).toBe('/* mine */');
+    expect(readFileSync(join(dir, 'lib/reveal/reveal.js'), 'utf8')).toBe('/* my reveal */');
+    expect(readFileSync(join(dir, 'lib/reveal/reveal.css'), 'utf8')).toBe('/* css */');
+  });
+
+  it('refuses to write through a symlinked lib folder', async () => {
+    const dir = tempDir();
+    const outside = tempDir('slidesmith-outside-');
+    symlinkSync(outside, join(dir, 'lib'));
+    const app = await appFor(dir);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/deck/create',
+      ...json({ title: 'x' }),
+    });
+    expect(res.statusCode).toBe(403);
+    expect(readdirSync(outside)).toEqual([]);
+    expect(existsSync(join(dir, 'index.html'))).toBe(false);
+  });
+});
+
+describe('saving', () => {
+  async function created() {
+    const dir = tempDir();
+    const app = await appFor(dir);
+    const { version } = (
+      await app.inject({ method: 'POST', url: '/api/deck/create', ...json({ title: 'T' }) })
+    ).json();
+    return { dir, app, version: version as string };
+  }
+
+  it('returns the source with its version', async () => {
+    const { app, version } = await created();
+    const res = await app.inject({ url: '/api/deck/source' });
+    expect(res.json().version).toBe(version);
+  });
+
+  it('returns 404 for the source of an empty folder', async () => {
+    const app = await appFor(tempDir());
+    expect((await app.inject({ url: '/api/deck/source' })).statusCode).toBe(404);
+  });
+
+  it('saves when the base version matches and returns the new version', async () => {
+    const { dir, app, version } = await created();
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/deck/source',
+      ...json({ html: '<!DOCTYPE html><p>new</p>', baseVersion: version }),
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().version).toBe(versionOf('<!DOCTYPE html><p>new</p>'));
+    expect(readFileSync(join(dir, 'index.html'), 'utf8')).toBe('<!DOCTYPE html><p>new</p>');
+    // No temp files are left behind.
+    expect(readdirSync(dir).filter((f) => f.includes('slidesmith-tmp'))).toEqual([]);
+  });
+
+  it('keeps the file mode of index.html', async () => {
+    const { dir, app, version } = await created();
+    chmodSync(join(dir, 'index.html'), 0o640);
+    await app.inject({
+      method: 'PUT',
+      url: '/api/deck/source',
+      ...json({ html: 'x', baseVersion: version }),
+    });
+    expect(statSync(join(dir, 'index.html')).mode & 0o777).toBe(0o640);
+  });
+
+  it('reports a conflict when the file changed on disk, and saves with force', async () => {
+    const { dir, app, version } = await created();
+    writeFileSync(join(dir, 'index.html'), 'edited by hand');
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/deck/source',
+      ...json({ html: 'from editor', baseVersion: version }),
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ error: 'conflict', version: versionOf('edited by hand') });
+    expect(readFileSync(join(dir, 'index.html'), 'utf8')).toBe('edited by hand');
+
+    const forced = await app.inject({
+      method: 'PUT',
+      url: '/api/deck/source',
+      ...json({ html: 'from editor', baseVersion: version, force: true }),
+    });
+    expect(forced.statusCode).toBe(200);
+    expect(readFileSync(join(dir, 'index.html'), 'utf8')).toBe('from editor');
+  });
+
+  it('serializes concurrent saves: only one of two saves on the same version wins', async () => {
+    const { app, version } = await created();
+    const put = (html: string) =>
+      app.inject({
+        method: 'PUT',
+        url: '/api/deck/source',
+        ...json({ html, baseVersion: version }),
+      });
+    const codes = (await Promise.all([put('a'), put('b')])).map((r) => r.statusCode).sort();
+    expect(codes).toEqual([200, 409]);
+  });
+
+  it('validates the request body', async () => {
+    const { app } = await created();
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/deck/source',
+      ...json({ html: 'x' }),
+    });
+    expect(res.statusCode).toBe(400);
+    const plain = await app.inject({
+      method: 'PUT',
+      url: '/api/deck/source',
+      headers: { 'content-type': 'text/plain' },
+      payload: 'x',
+    });
+    expect(plain.statusCode).toBe(415);
+  });
+
+  it('copies missing lib files on request', async () => {
+    const { dir, app } = await created();
+    rmSync(join(dir, 'lib/reveal/theme'), { recursive: true });
+    const res = await app.inject({ method: 'POST', url: '/api/deck/lib' });
+    expect(res.json()).toEqual({ copied: 1 });
+    expect(existsSync(join(dir, 'lib/reveal/theme/white.css'))).toBe(true);
+  });
+});
+
+describe('assets', () => {
+  const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  const SVG = Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+  const upload = (
+    app: Awaited<ReturnType<typeof appFor>>,
+    name: string,
+    body: Buffer,
+    headers: Record<string, string> = {},
+  ) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/assets',
+      headers: {
+        'content-type': 'application/octet-stream',
+        'x-slidesmith-filename': encodeURIComponent(name),
+        ...headers,
+      },
+      payload: body,
+    });
+
+  it('stores an image under a sanitized name and reuses identical files', async () => {
+    const dir = tempDir();
+    const app = await appFor(dir);
+    const res = await upload(app, '../../My Photo (1).PNG', PNG);
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toEqual({ path: 'assets/My-Photo-1.png', reused: false });
+    expect(readFileSync(join(dir, 'assets/My-Photo-1.png')).equals(PNG)).toBe(true);
+    expect((await upload(app, 'My Photo (1).png', PNG)).json()).toEqual({
+      path: 'assets/My-Photo-1.png',
+      reused: true,
+    });
+  });
+
+  it('gives a different file with the same name a numbered name', async () => {
+    const dir = tempDir();
+    mkdirSync(join(dir, 'assets'));
+    writeFileSync(join(dir, 'assets/pic.png'), 'other');
+    const app = await appFor(dir);
+    expect((await upload(app, 'pic.png', PNG)).json().path).toBe('assets/pic-2.png');
+    expect(readFileSync(join(dir, 'assets/pic.png'), 'utf8')).toBe('other');
+  });
+
+  it('keeps Unicode names, names nameless files "image", hides dotfiles', async () => {
+    const app = await appFor(tempDir());
+    expect((await upload(app, 'Embryo_Übersicht.svg', SVG)).json().path).toBe(
+      'assets/Embryo_Übersicht.svg',
+    );
+    expect((await upload(app, '.png', PNG)).statusCode).toBe(400); // no stem, no extension
+    expect((await upload(app, '...png', PNG)).json().path).toBe('assets/image.png');
+    expect((await upload(app, '.hidden.png', PNG)).json().path).toBe('assets/hidden.png');
+  });
+
+  it('rejects unknown types, mismatched content and empty files', async () => {
+    const app = await appFor(tempDir());
+    expect((await upload(app, 'page.html', Buffer.from('<html>'))).statusCode).toBe(400);
+    expect((await upload(app, 'noext', PNG)).statusCode).toBe(400);
+    expect((await upload(app, 'fake.png', SVG)).statusCode).toBe(400);
+    expect((await upload(app, 'empty.png', Buffer.alloc(0))).statusCode).toBe(400);
+  });
+
+  it('refuses a symlinked assets folder, other content types and foreign origins', async () => {
+    const dir = tempDir();
+    const outside = tempDir('slidesmith-outside-');
+    symlinkSync(outside, join(dir, 'assets'));
+    const app = await appFor(dir);
+    expect((await upload(app, 'a.png', PNG)).statusCode).toBe(403);
+    expect(readdirSync(outside)).toEqual([]);
+    const form = await app.inject({
+      method: 'POST',
+      url: '/api/assets',
+      headers: { 'content-type': 'text/plain', 'x-slidesmith-filename': 'a.png' },
+      payload: 'x',
+    });
+    expect(form.statusCode).toBe(415);
+    expect((await upload(app, 'a.png', PNG, { origin: 'https://evil.example' })).statusCode).toBe(
+      403,
+    );
+  });
+
+  it('serves SVG files from the deck with a sandboxing CSP', async () => {
+    const dir = tempDir();
+    const app = await appFor(dir);
+    await upload(app, 'x.svg', SVG);
+    const res = await app.inject({ url: '/deck/assets/x.svg' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-security-policy']).toContain('sandbox');
+  });
+});
+
+describe('deck version', () => {
+  it('reports the version of index.html on disk', async () => {
+    const dir = tempDir();
+    const app = await appFor(dir);
+    expect((await app.inject({ url: '/api/deck/version' })).json()).toEqual({ version: null });
+    writeFileSync(join(dir, 'index.html'), 'abc');
+    expect((await app.inject({ url: '/api/deck/version' })).json()).toEqual({
+      version: versionOf('abc'),
+    });
   });
 });

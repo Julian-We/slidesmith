@@ -22,7 +22,7 @@ slidesmith ~/talks/my-deck   # first run builds the Docker image (a few minutes)
 ```
 
 The launcher binds the editor to `127.0.0.1` on a free port, opens your browser, and stops the
-container on Ctrl+C. Options: `--yes` (create the folder without asking), `--no-open`, `--rebuild`.
+container on Ctrl+C. Options: `--yes` (create the folder without asking), `--no-open`, `--rebuild` (force a rebuild; the image is rebuilt automatically when the slidesmith sources change, e.g. after `git pull`).
 
 ### AI features (optional)
 

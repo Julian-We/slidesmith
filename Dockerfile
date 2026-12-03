@@ -46,3 +46,8 @@ EXPOSE 3000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s \
   CMD ["node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 CMD ["node", "packages/server/dist/main.js"]
+
+# Checksum of the build inputs (scripts/source-hash.sh); the launcher rebuilds when it differs.
+# Last, so a new value doesn't invalidate the cached layers above.
+ARG SLIDESMITH_SOURCE_HASH=""
+LABEL org.slidesmith.source-hash=${SLIDESMITH_SOURCE_HASH}

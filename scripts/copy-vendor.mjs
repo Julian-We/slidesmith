@@ -21,11 +21,23 @@ if (!existsSync(svgAnim)) {
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
+// reveal.js: the UMD builds decks load with <script>; ES modules and typings are not needed.
 cpSync(`${root}node_modules/reveal.js/dist`, `${out}/reveal`, {
   recursive: true,
-  filter: (src) => !src.endsWith('.d.ts'),
+  filter: (src) => !src.endsWith('.d.ts') && !src.endsWith('.mjs'),
 });
-cpSync(`${root}node_modules/katex/dist`, `${out}/katex`, { recursive: true });
+// KaTeX: reveal's math plugin loads `<katex.local>/dist/katex.min.{css,js}` and
+// `dist/contrib/{auto-render,mhchem}.min.js`, so keep that layout. Browsers all support woff2.
+const katexSrc = `${root}node_modules/katex/dist`;
+cpSync(katexSrc, `${out}/katex/dist`, {
+  recursive: true,
+  filter: (src) => {
+    if (src === katexSrc || src.endsWith('/contrib') || src.endsWith('/fonts')) return true;
+    if (src.includes('/fonts/')) return src.endsWith('.woff2');
+    if (src.includes('/contrib/')) return /(auto-render|mhchem)\.min\.js$/.test(src);
+    return /katex\.min\.(css|js)$/.test(src);
+  },
+});
 mkdirSync(`${out}/svg-anim`);
 cpSync(svgAnim, `${out}/svg-anim/svg-anim.js`);
 
