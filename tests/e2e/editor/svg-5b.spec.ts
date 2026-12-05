@@ -138,7 +138,8 @@ test('motion paths, loops, layer states and duplicate with end state', async ({
   expect(pgcs().getAttribute('data-ss-orig-transform')).toBe(original ?? '');
 
   // Stroke colour: only shapes with a stroke get it (the cells all have one).
-  await layerGroup.getByLabel('Stroke colour').fill('#ff0000');
+  await layerGroup.getByLabel('Stroke value').fill('#ff0000');
+  await layerGroup.getByLabel('Stroke value').press('Enter');
   await expect
     .poll(() => doc(deck.read()).querySelector('#svg1-PGCs--2')!.getAttribute('style'))
     .toMatch(/stroke:\s*#ff0000/);

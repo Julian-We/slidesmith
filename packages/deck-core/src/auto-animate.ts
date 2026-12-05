@@ -45,6 +45,11 @@ function matchKey(el: Element): string | null {
   // Inline SVGs (same file → same id prefix): reveal.js would otherwise fade the whole figure in.
   const prefix = name === 'svg' ? el.getAttribute('data-ss-svg') : null;
   if (prefix) return `svg:${prefix}`;
+  // Shapes: by their SVG's prefix (kept when a slide is duplicated).
+  if (name === 'div' && el.hasAttribute('data-ss-shape')) {
+    const shapePrefix = el.querySelector(':scope > svg[data-ss-svg]')?.getAttribute('data-ss-svg');
+    return shapePrefix ? `shape:${shapePrefix}` : null;
+  }
   if (name === 'img' || name === 'video' || name === 'iframe') {
     const src = el.getAttribute('src');
     return src ? `${name}:${src}` : null;

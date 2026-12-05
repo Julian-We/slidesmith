@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { isValidColor } from '@slidesmith/deck-core';
+import { FIXED_COLOURS, THEME_COLOURS, isValidColor } from '@slidesmith/deck-core';
 
 /** A number field that commits on Enter or blur (re-mount it with `key` when the value changes). */
 export function NumberField(props: {
@@ -159,5 +159,92 @@ export function ColorField(props: {
       />
       <ColorText key={props.value} {...props} />
     </label>
+  );
+}
+
+/**
+ * SVG paint: None (if allowed), theme colours (stored as `var(--r-…)`, follow the theme), a fixed
+ * colour-blind-safe palette, or any colour. `value` null = none; undefined = mixed / unchanged.
+ */
+export function PaintField(props: {
+  label: string;
+  value: string | null | undefined;
+  allowNone?: boolean;
+  /** Text shown for undefined (e.g. "unchanged" for layer states). */
+  emptyLabel?: string;
+  onChange: (v: string | null | undefined) => void;
+}) {
+  const { value } = props;
+  const swatch = (v: string | null, name: string) => {
+    const pressed = v === value;
+    return (
+      <button
+        key={name}
+        type="button"
+        className={`swatch${v === null ? ' none' : ''}`}
+        style={v ? { background: v } : undefined}
+        title={name}
+        aria-label={`${props.label}: ${name}`}
+        aria-pressed={pressed}
+        onClick={() => props.onChange(v)}
+      />
+    );
+  };
+  const custom = typeof value === 'string' ? value : '';
+  const hex = /^#[0-9a-f]{6}$/i.test(custom) ? custom : '#000000';
+  return (
+    <div className="field paint-field" role="group" aria-label={props.label}>
+      <span>{props.label}</span>
+      <div className="swatches">
+        {props.allowNone && swatch(null, 'None')}
+        {THEME_COLOURS.map((c) => swatch(c.value, `Theme ${c.name.toLowerCase()}`))}
+        <span className="swatch-gap" />
+        {FIXED_COLOURS.map((c) => swatch(c, c))}
+        <input
+          type="color"
+          className="swatch-picker"
+          aria-label={`${props.label} custom colour`}
+          title="Custom colour"
+          value={hex}
+          onChange={(e) => props.onChange(e.target.value)}
+        />
+      </div>
+      <PaintText
+        key={custom}
+        label={props.label}
+        value={custom}
+        placeholder={value === null ? 'none' : (props.emptyLabel ?? '')}
+        onChange={(v) =>
+          props.onChange(v === undefined ? (props.emptyLabel ? undefined : null) : v)
+        }
+      />
+    </div>
+  );
+}
+
+function PaintText(props: {
+  label: string;
+  value: string;
+  placeholder: string;
+  onChange: (v: string | undefined) => void;
+}) {
+  const [text, setText] = useState(props.value);
+  return (
+    <input
+      className="paint-text"
+      aria-label={`${props.label} value`}
+      value={text}
+      placeholder={props.placeholder}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        const v = text.trim();
+        if (v === props.value) return;
+        if (!v) props.onChange(undefined);
+        else if (isValidColor(v) || /^var\(--[\w-]+(,\s*#[0-9a-f]{3,8})?\)$/i.test(v))
+          props.onChange(v);
+        else setText(props.value);
+      }}
+      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+    />
   );
 }

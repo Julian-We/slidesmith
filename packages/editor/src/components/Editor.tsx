@@ -22,6 +22,7 @@ import { SaveTemplateDialog } from './SaveTemplateDialog';
 import { TemplatePicker } from './TemplatePicker';
 import { Inspector } from './inspector/Inspector';
 import { SlideList } from './SlideList';
+import type { ShapeTool } from './ShapeMenu';
 import { Toolbar, type Panel } from './Toolbar';
 
 const HtmlEditor = lazy(() => import('./HtmlEditor'));
@@ -89,6 +90,8 @@ export function Editor({ session, snap }: Props) {
   const [saveTemplate, setSaveTemplate] = useState<number[] | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [shapeTool, setShapeTool] = useState<ShapeTool | null>(null);
+  const [pointsShape, setPointsShape] = useState<Element | null>(null);
   const placeholderInput = useRef<HTMLInputElement>(null);
   /** `withPlugin('svgAnim', …)` for the stable animation actions below. */
   const withSvgAnimRef = useRef<(then: () => void) => void>((then) => then());
@@ -112,6 +115,8 @@ export function Editor({ session, snap }: Props) {
     };
     controller.onEditMath = (el) => setMathEdit({ el });
     controller.onPlaying = setPlaying;
+    controller.onShapeTool = setShapeTool;
+    controller.onPointsShape = setPointsShape;
     controllerRef.current = controller;
     void controller.rebuild();
     return () => controller.dispose();
@@ -332,6 +337,12 @@ export function Editor({ session, snap }: Props) {
           session.redo();
         }}
         onTextBox={() => controllerRef.current?.addTextBox()}
+        shapeTool={shapeTool}
+        onShape={(tool) => {
+          commit();
+          controllerRef.current?.drawShape(tool);
+        }}
+        onCancelShape={() => controllerRef.current?.cancelShapeTool()}
         onImages={(files) => addImages(files)}
         onPresent={() => void present()}
       />
@@ -434,6 +445,8 @@ export function Editor({ session, snap }: Props) {
             anim={animActions}
             onHighlightLayer={highlightLayer}
             onMakeAnimatable={makeAnimatable}
+            onEditShapePoints={(el) => controllerRef.current?.editShapePoints(el)}
+            pointsShape={pointsShape}
           />
         )}
         {panel === 'code' && codeTarget?.isConnected && (

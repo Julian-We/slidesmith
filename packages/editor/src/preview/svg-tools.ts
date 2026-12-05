@@ -1,26 +1,19 @@
 /**
- * Canvas tools for inline SVGs in the preview (Phase 5b): the Bézier pen (motion paths), point
- * editing of drawn paths, and dragging an element by some offset. They draw an overlay `<g>` into
- * the preview's SVG (the preview is never serialized) and listen on the preview window in the
- * capture phase, so selection and Moveable never see their mouse events.
+ * Canvas tools in the preview: the Bézier pen (5b motion paths, 5c pen shapes), freehand, drawing
+ * a new shape's box or line, point editing, parameter handles of shapes, and dragging an element
+ * by some offset. They draw an overlay `<g>` into an SVG of the preview (never serialized) and
+ * listen on the preview window in the capture phase, so selection and Moveable never see their
+ * mouse events.
  *
- * Coordinates are root SVG user units (the viewBox), mapped from client pixels with the SVG's
- * box and a probe element's CTM (which includes viewBox and preserveAspectRatio). SVGs rotated as
- * a whole on the slide are not supported by the mapping.
+ * Coordinates come from a {@link Surface}: an inline SVG's root user units (mapped with its box and
+ * a probe element's CTM, which includes viewBox and preserveAspectRatio; SVGs rotated as a whole
+ * are not supported), the slide canvas (canvas px), or a shape's own box (rotation included).
  */
+import { parsePath, pathData, samePt as same, type Anchor, type Pt } from '@slidesmith/deck-core';
+
+export type { Anchor, Pt };
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
-
-export interface Pt {
-  x: number;
-  y: number;
-}
-
-export interface Anchor extends Pt {
-  /** Incoming handle (equal to the anchor: none). */
-  in: Pt;
-  /** Outgoing handle. */
-  out: Pt;
-}
 
 /** Client px ↔ root SVG units for an inline SVG (measured now). */
 export function svgMapping(svg: SVGSVGElement) {
@@ -46,62 +39,103 @@ export function svgMapping(svg: SVGSVGElement) {
   };
 }
 
-const r1 = (n: number) => Math.round(n * 10) / 10;
-const same = (a: Pt, b: Pt) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
-
-/** Path data for anchors (straight segments where both handles are unused). */
-export function pathData(anchors: Anchor[]): string {
-  if (!anchors.length) return '';
-  const p = (q: Pt) => `${r1(q.x)} ${r1(q.y)}`;
-  const parts = [`M ${p(anchors[0]!)}`];
-  for (let i = 1; i < anchors.length; i++) {
-    const a = anchors[i - 1]!;
-    const b = anchors[i]!;
-    if (same(a.out, a) && same(b.in, b)) parts.push(`L ${p(b)}`);
-    else parts.push(`C ${p(a.out)} ${p(b.in)} ${p(b)}`);
-  }
-  return parts.join(' ');
+export interface SurfaceMap {
+  /** Client px per unit. */
+  unit: number;
+  toLocal(clientX: number, clientY: number): Pt;
 }
 
-/** Anchors of path data written by {@link pathData} (absolute M/L/C only), or null. */
-export function parsePathData(d: string): Anchor[] | null {
-  const tokens = d.match(/[a-zA-Z]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/g);
-  if (!tokens) return null;
-  const anchors: Anchor[] = [];
-  let i = 0;
-  const num = () => {
-    const t = tokens[i++];
-    const n = t === undefined ? NaN : Number(t);
-    if (!Number.isFinite(n)) throw new Error('bad number');
-    return n;
+/** Where a tool works: the SVG its overlay goes into and the mapping to its units. */
+export interface Surface {
+  readonly host: SVGSVGElement;
+  readonly win: Window;
+  map(): SurfaceMap;
+  /** Remove anything the surface added (called when the tool ends). */
+  dispose?(): void;
+}
+
+/** An inline SVG's root user units. */
+export function svgSurface(svg: SVGSVGElement): Surface {
+  return {
+    host: svg,
+    win: svg.ownerDocument.defaultView!,
+    map() {
+      const m = svgMapping(svg);
+      return { unit: m.unit, toLocal: (x, y) => m.toRoot(x, y) };
+    },
   };
-  const pt = (): Pt => ({ x: num(), y: num() });
-  try {
-    let cmd = '';
-    while (i < tokens.length) {
-      if (/[a-zA-Z]/.test(tokens[i]!)) cmd = tokens[i++]!;
-      if (cmd === 'M' && !anchors.length) {
-        const p = pt();
-        anchors.push({ ...p, in: p, out: p });
-        cmd = 'L';
-      } else if (cmd === 'L' && anchors.length) {
-        const p = pt();
-        anchors.push({ ...p, in: p, out: p });
-      } else if (cmd === 'C' && anchors.length) {
-        const c1 = pt();
-        const c2 = pt();
-        const p = pt();
-        anchors[anchors.length - 1]!.out = c1;
-        anchors.push({ ...p, in: c2, out: p });
-      } else return null;
-    }
-  } catch {
-    return null;
-  }
-  return anchors.length >= 2 ? anchors : null;
 }
 
-/** Overlay group drawn into the preview SVG; sizes are in client px (converted per render). */
+/**
+ * The slide canvas (canvas px): a temporary overlay SVG covering `.slides` (exactly width × height,
+ * scaled by reveal.js with a transform).
+ */
+export function slideSurface(
+  slides: HTMLElement,
+  size: { width: number; height: number },
+): Surface {
+  const doc = slides.ownerDocument;
+  const host = doc.createElementNS(SVG_NS, 'svg') as SVGSVGElement;
+  host.setAttribute('data-ss-tool-surface', '');
+  host.setAttribute('viewBox', `0 0 ${size.width} ${size.height}`);
+  host.setAttribute(
+    'style',
+    `position: absolute; left: 0; top: 0; width: ${size.width}px; height: ${size.height}px; overflow: visible; pointer-events: none; z-index: 2900`,
+  );
+  slides.append(host);
+  return {
+    host,
+    win: doc.defaultView!,
+    map() {
+      const rect = slides.getBoundingClientRect();
+      const unit = rect.width / size.width || 1;
+      return {
+        unit,
+        toLocal: (x, y) => ({ x: (x - rect.left) / unit, y: (y - rect.top) / unit }),
+      };
+    },
+    dispose: () => host.remove(),
+  };
+}
+
+/**
+ * A shape's own SVG (units = box px), rotated with the element: `box` = its size and rotation on
+ * the canvas; `slides` gives the scale.
+ */
+export function boxSurface(
+  el: HTMLElement,
+  svg: SVGSVGElement,
+  slides: HTMLElement,
+  canvasWidth: number,
+  box: { width: number; height: number; rotation: number },
+): Surface {
+  return {
+    host: svg,
+    win: svg.ownerDocument.defaultView!,
+    map() {
+      const unit = slides.getBoundingClientRect().width / canvasWidth || 1;
+      const r = el.getBoundingClientRect(); // rotation keeps the centre
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const a = (box.rotation * Math.PI) / 180;
+      const cos = Math.cos(a);
+      const sin = Math.sin(a);
+      return {
+        unit,
+        toLocal(x, y) {
+          const dx = (x - cx) / unit;
+          const dy = (y - cy) / unit;
+          return {
+            x: box.width / 2 + cos * dx + sin * dy,
+            y: box.height / 2 - sin * dx + cos * dy,
+          };
+        },
+      };
+    },
+  };
+}
+
+/** Overlay group drawn into a preview SVG; sizes are in client px (converted per render). */
 class Overlay {
   readonly g: SVGGElement;
   constructor(private readonly svg: SVGSVGElement) {
@@ -128,6 +162,8 @@ class Overlay {
 }
 
 const ACCENT = '#1e88e5';
+/** Parameter handles of shapes (distinct from Moveable's blue). */
+const HANDLE = '#f59e0b';
 
 function drawAnchors(o: Overlay, anchors: Anchor[], unit: number, handles: boolean) {
   const px = (n: number) => n / unit;
@@ -212,20 +248,24 @@ function onKeys(windows: Window[], handler: (e: KeyboardEvent) => boolean): () =
 
 const DOUBLE_CLICK_MS = 500;
 const DOUBLE_CLICK_PX = 6;
+/** Client px within which a press counts as hitting a point. */
+const HIT_PX = 8;
 
 /**
  * The pen: click = corner point, click-drag = smooth point, Shift = 45° steps, Esc, Enter or
  * double-click finishes (keeps the path with two points or more), Backspace removes the last
- * point. `done` gets the path data (root units) or null when nothing was drawn or the tool was
- * ended from outside.
+ * point. With `closable`, clicking the first point again (three points or more) closes the path.
+ * `done` gets the path data (surface units) or null when nothing was drawn or the tool was ended
+ * from outside.
  */
 export function startPen(
-  svg: SVGSVGElement,
+  surface: Surface,
   windows: Window[],
-  done: (d: string | null) => void,
+  done: (d: string | null, closed: boolean) => void,
+  opts: { closable?: boolean } = {},
 ): CanvasTool {
-  const win = svg.ownerDocument.defaultView!;
-  const overlay = new Overlay(svg);
+  const win = surface.win;
+  const overlay = new Overlay(surface.host);
   const anchors: Anchor[] = [];
   let cursor: Pt | null = null;
   let dragging = false;
@@ -234,8 +274,8 @@ export function startPen(
   let lastPress: { x: number; y: number; t: number } | null = null;
 
   const render = () => {
-    if (!svg.isConnected) return;
-    const { unit } = svgMapping(svg);
+    if (!surface.host.isConnected) return;
+    const { unit } = surface.map();
     overlay.clear();
     drawPath(overlay, pathData(anchors), unit);
     const last = anchors[anchors.length - 1];
@@ -245,15 +285,15 @@ export function startPen(
     drawAnchors(overlay, anchors, unit, true);
   };
 
-  const finish = (ok: boolean) => {
+  const finish = (ok: boolean, closed = false) => {
     if (finished) return;
     finished = true;
     cleanup();
-    done(ok && anchors.length >= 2 ? pathData(anchors) : null);
+    done(ok && anchors.length >= 2 ? pathData(anchors, closed) : null, closed);
   };
 
   const point = (e: MouseEvent) => {
-    const p = svgMapping(svg).toRoot(e.clientX, e.clientY);
+    const p = surface.map().toLocal(e.clientX, e.clientY);
     const last = anchors[anchors.length - 1];
     return e.shiftKey && last ? snap45(last, p) : p;
   };
@@ -262,7 +302,7 @@ export function startPen(
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    if (!svg.isConnected) return finish(false);
+    if (!surface.host.isConnected) return finish(false);
     // Double-click finishes. Detected here too: a hand that moves a little during the first press
     // turns it into a (tiny) curve drag, and then the browser doesn't count a double-click.
     const now = performance.now();
@@ -271,6 +311,17 @@ export function startPen(
       now - lastPress.t < DOUBLE_CLICK_MS &&
       Math.hypot(e.clientX - lastPress.x, e.clientY - lastPress.y) <= DOUBLE_CLICK_PX;
     if ((e.detail >= 2 || again) && anchors.length >= 2) return finish(true);
+    const map = surface.map();
+    const local = map.toLocal(e.clientX, e.clientY);
+    const first = anchors[0];
+    if (
+      opts.closable &&
+      first &&
+      anchors.length >= 3 &&
+      Math.hypot(local.x - first.x, local.y - first.y) * map.unit <= HIT_PX
+    ) {
+      return finish(true, true);
+    }
     lastPress = { x: e.clientX, y: e.clientY, t: now };
     const p = point(e);
     const a: Anchor = { ...p, in: p, out: p };
@@ -279,7 +330,7 @@ export function startPen(
     dragging = true;
     const onMove = (ev: MouseEvent) => {
       if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 3) return;
-      const h = svgMapping(svg).toRoot(ev.clientX, ev.clientY);
+      const h = surface.map().toLocal(ev.clientX, ev.clientY);
       a.out = h;
       a.in = { x: 2 * a.x - h.x, y: 2 * a.y - h.y };
       render();
@@ -299,10 +350,6 @@ export function startPen(
     cursor = point(e);
     render();
   };
-  const stopClick = (e: MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-  };
   const offKeys = onKeys(windows, (e) => {
     // Esc and Enter keep what was drawn (as in drawing apps); fewer than two points = nothing.
     if (e.key === 'Escape' || e.key === 'Enter') finish(true);
@@ -312,22 +359,254 @@ export function startPen(
     } else return false;
     return true;
   });
-  win.addEventListener('mousedown', onDown, true);
-  win.addEventListener('mousemove', onHover, true);
-  win.addEventListener('click', stopClick, true);
-  win.addEventListener('dblclick', stopClick, true);
-  svg.ownerDocument.documentElement.setAttribute('data-ss-pen', '');
+  const offMouse = captureMouse(win, onDown, onHover);
   const cleanup = () => {
-    win.removeEventListener('mousedown', onDown, true);
-    win.removeEventListener('mousemove', onHover, true);
-    win.removeEventListener('click', stopClick, true);
-    win.removeEventListener('dblclick', stopClick, true);
-    svg.ownerDocument.documentElement.removeAttribute('data-ss-pen');
+    offMouse();
     offKeys();
     overlay.remove();
+    surface.dispose?.();
   };
   render();
   return { end: () => finish(false) };
+}
+
+/** Take over the mouse in the preview while a drawing tool runs (crosshair cursor). */
+function captureMouse(
+  win: Window,
+  onDown: (e: MouseEvent) => void,
+  onMove?: (e: MouseEvent) => void,
+): () => void {
+  const stop = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  win.addEventListener('mousedown', onDown, true);
+  if (onMove) win.addEventListener('mousemove', onMove, true);
+  win.addEventListener('click', stop, true);
+  win.addEventListener('dblclick', stop, true);
+  const root = win.document.documentElement;
+  root.setAttribute('data-ss-pen', '');
+  return () => {
+    win.removeEventListener('mousedown', onDown, true);
+    if (onMove) win.removeEventListener('mousemove', onMove, true);
+    win.removeEventListener('click', stop, true);
+    win.removeEventListener('dblclick', stop, true);
+    root.removeAttribute('data-ss-pen');
+  };
+}
+
+/**
+ * Freehand: press, draw, release. `done` gets the raw samples (surface units), or null when
+ * cancelled (Esc) or nothing was drawn.
+ */
+export function startFreehand(
+  surface: Surface,
+  windows: Window[],
+  done: (points: Pt[] | null) => void,
+): CanvasTool {
+  const win = surface.win;
+  const overlay = new Overlay(surface.host);
+  let finished = false;
+  const finish = (points: Pt[] | null) => {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    done(points);
+  };
+  const onDown = (e: MouseEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const points: Pt[] = [surface.map().toLocal(e.clientX, e.clientY)];
+    const onMove = (ev: MouseEvent) => {
+      const map = surface.map();
+      const p = map.toLocal(ev.clientX, ev.clientY);
+      const last = points[points.length - 1]!;
+      if (Math.hypot(p.x - last.x, p.y - last.y) * map.unit < 1.5) return;
+      points.push(p);
+      overlay.clear();
+      drawPath(overlay, pathData(points.map((q) => ({ ...q, in: q, out: q }))), map.unit);
+    };
+    const onUp = () => {
+      win.removeEventListener('mousemove', onMove, true);
+      win.removeEventListener('mouseup', onUp, true);
+      const map = surface.map();
+      const xs = points.map((q) => q.x);
+      const ys = points.map((q) => q.y);
+      const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+      finish(points.length >= 2 && size * map.unit >= 4 ? points : null);
+    };
+    win.addEventListener('mousemove', onMove, true);
+    win.addEventListener('mouseup', onUp, true);
+  };
+  const offKeys = onKeys(windows, (e) => {
+    if (e.key !== 'Escape') return false;
+    finish(null);
+    return true;
+  });
+  const offMouse = captureMouse(win, onDown);
+  const cleanup = () => {
+    offMouse();
+    offKeys();
+    overlay.remove();
+    surface.dispose?.();
+  };
+  return { end: () => finish(null) };
+}
+
+/**
+ * Draw a new shape: drag a box (Shift: square) or a line (Shift: 45°); a click without dragging
+ * reports `click: true` at that point. Esc cancels (null).
+ */
+export function startShapeDraw(
+  surface: Surface,
+  windows: Window[],
+  mode: 'box' | 'line',
+  done: (r: { from: Pt; to: Pt; click: boolean } | null) => void,
+): CanvasTool {
+  const win = surface.win;
+  const overlay = new Overlay(surface.host);
+  let finished = false;
+  const finish = (r: { from: Pt; to: Pt; click: boolean } | null) => {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    done(r);
+  };
+  const constrain = (from: Pt, p: Pt, shift: boolean): Pt => {
+    if (!shift) return p;
+    if (mode === 'line') return snap45(from, p);
+    const d = Math.max(Math.abs(p.x - from.x), Math.abs(p.y - from.y));
+    return {
+      x: from.x + Math.sign(p.x - from.x || 1) * d,
+      y: from.y + Math.sign(p.y - from.y || 1) * d,
+    };
+  };
+  const onDown = (e: MouseEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const from = surface.map().toLocal(e.clientX, e.clientY);
+    const startClient = { x: e.clientX, y: e.clientY };
+    let to = from;
+    let moved = false;
+    const onMove = (ev: MouseEvent) => {
+      if (Math.hypot(ev.clientX - startClient.x, ev.clientY - startClient.y) >= 4) moved = true;
+      const map = surface.map();
+      to = constrain(from, map.toLocal(ev.clientX, ev.clientY), ev.shiftKey);
+      overlay.clear();
+      if (mode === 'line') {
+        drawPath(overlay, `M ${from.x} ${from.y} L ${to.x} ${to.y}`, map.unit, true);
+      } else {
+        const x = Math.min(from.x, to.x);
+        const y = Math.min(from.y, to.y);
+        const w = Math.abs(to.x - from.x);
+        const h = Math.abs(to.y - from.y);
+        drawPath(overlay, `M ${x} ${y} H ${x + w} V ${y + h} H ${x} Z`, map.unit, true);
+      }
+    };
+    const onUp = () => {
+      win.removeEventListener('mousemove', onMove, true);
+      win.removeEventListener('mouseup', onUp, true);
+      finish(moved ? { from, to, click: false } : { from, to: from, click: true });
+    };
+    win.addEventListener('mousemove', onMove, true);
+    win.addEventListener('mouseup', onUp, true);
+  };
+  const offKeys = onKeys(windows, (e) => {
+    if (e.key !== 'Escape') return false;
+    finish(null);
+    return true;
+  });
+  const offMouse = captureMouse(win, onDown);
+  const cleanup = () => {
+    offMouse();
+    offKeys();
+    overlay.remove();
+    surface.dispose?.();
+  };
+  return { end: () => finish(null) };
+}
+
+/**
+ * Draggable handles (e.g. a shape's corner radius or a line's end points). `points()` gives their
+ * current positions (surface units); `move` is called while dragging (to update the preview),
+ * `commit` once on release. Presses elsewhere pass through to the selection.
+ */
+export function pointHandles(
+  surface: Surface,
+  points: () => Pt[],
+  move: (i: number, p: Pt, e: MouseEvent) => void,
+  commit: (i: number, p: Pt) => void,
+): CanvasTool {
+  const win = surface.win;
+  const overlay = new Overlay(surface.host);
+  const render = () => {
+    if (!surface.host.isConnected) return;
+    const { unit } = surface.map();
+    overlay.clear();
+    for (const p of points()) {
+      overlay.add('circle', {
+        cx: p.x,
+        cy: p.y,
+        r: 6 / unit,
+        fill: HANDLE,
+        stroke: '#fff',
+        'stroke-width': 2 / unit,
+      });
+    }
+  };
+  const hit = (e: MouseEvent) => {
+    const map = surface.map();
+    const p = map.toLocal(e.clientX, e.clientY);
+    let best = -1;
+    let bestD = HIT_PX;
+    points().forEach((q, i) => {
+      const d = Math.hypot(q.x - p.x, q.y - p.y) * map.unit;
+      if (d <= bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    return best;
+  };
+  const onDown = (e: MouseEvent) => {
+    if (e.button !== 0 || !surface.host.isConnected) return;
+    const i = hit(e);
+    if (i < 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    let last: Pt | null = null;
+    const onMove = (ev: MouseEvent) => {
+      last = surface.map().toLocal(ev.clientX, ev.clientY);
+      move(i, last, ev);
+      render();
+    };
+    const onUp = () => {
+      win.removeEventListener('mousemove', onMove, true);
+      win.removeEventListener('mouseup', onUp, true);
+      if (last) commit(i, last);
+    };
+    win.addEventListener('mousemove', onMove, true);
+    win.addEventListener('mouseup', onUp, true);
+  };
+  const stopDbl = (e: MouseEvent) => {
+    if (hit(e) >= 0) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  win.addEventListener('mousedown', onDown, true);
+  win.addEventListener('dblclick', stopDbl, true);
+  render();
+  return {
+    end: () => {
+      win.removeEventListener('mousedown', onDown, true);
+      win.removeEventListener('dblclick', stopDbl, true);
+      overlay.remove();
+      surface.dispose?.();
+    },
+  };
 }
 
 /**
@@ -338,16 +617,19 @@ export function startPen(
 export function editPathPoints(
   path: SVGPathElement,
   commit: (d: string) => void,
+  surface?: Surface,
 ): CanvasTool | null {
   const svg = path.ownerSVGElement;
-  const anchors = parsePathData(path.getAttribute('d') ?? '');
-  if (!svg || !anchors) return null;
-  const win = svg.ownerDocument.defaultView!;
-  const overlay = new Overlay(svg);
+  const parsed = parsePath(path.getAttribute('d') ?? '');
+  if (!svg || !parsed) return null;
+  const { anchors, closed } = parsed;
+  const surf = surface ?? svgSurface(svg);
+  const win = surf.win;
+  const overlay = new Overlay(surf.host);
   const render = () => {
-    const { unit } = svgMapping(svg);
+    const { unit } = surf.map();
     overlay.clear();
-    drawPath(overlay, pathData(anchors), unit);
+    drawPath(overlay, pathData(anchors, closed), unit);
     drawAnchors(overlay, anchors, unit, true);
   };
 
@@ -376,8 +658,9 @@ export function editPathPoints(
       a.in = { x: a.x, y: a.y };
       a.out = { x: a.x, y: a.y };
     } else {
-      const prev = anchors[i - 1] ?? a;
-      const next = anchors[i + 1] ?? a;
+      const n = anchors.length;
+      const prev = anchors[closed ? (i - 1 + n) % n : i - 1] ?? a;
+      const next = anchors[closed ? (i + 1) % n : i + 1] ?? a;
       const dx = (next.x - prev.x) / 6;
       const dy = (next.y - prev.y) / 6;
       a.in = { x: a.x - dx, y: a.y - dy };
@@ -386,25 +669,25 @@ export function editPathPoints(
   };
 
   const onDown = (e: MouseEvent) => {
-    if (e.button !== 0 || !svg.isConnected) return;
-    const map = svgMapping(svg);
-    const hit = hitTest(map.toRoot(e.clientX, e.clientY), map.unit);
+    if (e.button !== 0 || !surf.host.isConnected) return;
+    const map = surf.map();
+    const hit = hitTest(map.toLocal(e.clientX, e.clientY), map.unit);
     if (!hit) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.detail >= 2 && hit.part === 'anchor') {
       toggle(hit.i);
       render();
-      commit(pathData(anchors));
+      commit(pathData(anchors, closed));
       return;
     }
     const a = anchors[hit.i]!;
-    const start = map.toRoot(e.clientX, e.clientY);
+    const start = map.toLocal(e.clientX, e.clientY);
     const orig = { x: a.x, y: a.y, in: { ...a.in }, out: { ...a.out } };
     const corner = same(orig.in, orig) || same(orig.out, orig);
     let moved = false;
     const onMove = (ev: MouseEvent) => {
-      const p = svgMapping(svg).toRoot(ev.clientX, ev.clientY);
+      const p = surf.map().toLocal(ev.clientX, ev.clientY);
       const dx = p.x - start.x;
       const dy = p.y - start.y;
       moved = true;
@@ -424,14 +707,14 @@ export function editPathPoints(
     const onUp = () => {
       win.removeEventListener('mousemove', onMove, true);
       win.removeEventListener('mouseup', onUp, true);
-      if (moved) commit(pathData(anchors));
+      if (moved) commit(pathData(anchors, closed));
     };
     win.addEventListener('mousemove', onMove, true);
     win.addEventListener('mouseup', onUp, true);
   };
   const stopDbl = (e: MouseEvent) => {
-    const map = svgMapping(svg);
-    if (hitTest(map.toRoot(e.clientX, e.clientY), map.unit)) {
+    const map = surf.map();
+    if (hitTest(map.toLocal(e.clientX, e.clientY), map.unit)) {
       e.preventDefault();
       e.stopPropagation();
     }

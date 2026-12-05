@@ -108,6 +108,17 @@ describe('kitchen sink spot checks', () => {
     expect(slides).toEqual(['0.0', '1.0 stack', '1.0', '1.1', '2.0', '3.0', '4.0', '5.0', '6.0']);
   });
 
+  it('keeps shapes: parameters JSON, inline SVG styles with var(), heads and text', () => {
+    expect(reparsed.querySelector('[data-ss-shape]')?.getAttribute('data-ss-shape')).toBe(
+      '{"v":1,"type":"line","start":"none","end":"triangle","from":[16,16],"to":[316,16]}',
+    );
+    expect(saved).toContain(
+      'style="fill: none; stroke: var(--r-main-color, #222); stroke-width: 4"',
+    );
+    expect(saved).toContain('data-ss-head="fill"');
+    expect(reparsed.querySelector('[data-ss-shape-text]')?.innerHTML).toBe('Shape <b>text</b>');
+  });
+
   it('keeps the slidesmith animation JSON block untouched', () => {
     const json = reparsed.querySelector('script.ss-anim')?.textContent ?? '';
     expect(JSON.parse(json)).toEqual({

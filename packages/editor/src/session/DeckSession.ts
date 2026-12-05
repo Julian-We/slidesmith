@@ -6,6 +6,20 @@
  * the preview listens to `onChange()` to know when to patch or rebuild.
  */
 import {
+  convertToPath as convertToPathOp,
+  lineEndsOnCanvas,
+  ensureShapeText,
+  pruneShapeText as pruneShapeTextOp,
+  setLineEnds as setLineEndsOp,
+  setShapeParams as setShapeParamsOp,
+  setShapePath as setShapePathOp,
+  setShapeStyle as setShapeStyleOp,
+  setShapeTextStyle as setShapeTextStyleOp,
+  shapeText,
+  type Pt,
+  type ShapeParams,
+  type ShapeStyle,
+  type ShapeTextStyle,
   addAnimStep as addAnimStepOp,
   addMotionPath as addMotionPathOp,
   applyEndState,
@@ -716,6 +730,114 @@ export class DeckSession {
 
   moveAnimStep(section: Element, id: string, delta: -1 | 1): boolean {
     return this.editSlide(section, 'Reorder animation', () => moveAnimStepOp(section, id, delta));
+  }
+
+  // ---- shapes (Phase 5c) ----
+
+  /** Insert a shape built by `build` (gets the document and a fresh SVG id prefix). */
+  addShape(section: Element, build: (doc: Document, prefix: string) => Element): Element | null {
+    const doc = this.requireDoc();
+    const el = build(doc, chooseSvgPrefix(doc, section, null));
+    const ok = this.editSlide(section, 'Add shape', () => {
+      insertChildIndented(section, el, section.querySelector(':scope > aside.notes'));
+    });
+    return ok ? el : null;
+  }
+
+  /** Style of shapes on one slide (fill/stroke null = none). */
+  setShapeStyle(els: Element[], patch: Partial<ShapeStyle>, mergeKey?: string): boolean {
+    const section = els[0]?.closest('section');
+    if (!section) return false;
+    return this.editSlide(section, 'Change shape', () => setShapeStyleOp(els, patch), { mergeKey });
+  }
+
+  setShapeParams(els: Element[], patch: Partial<ShapeParams>, mergeKey?: string): boolean {
+    const section = els[0]?.closest('section');
+    if (!section) return false;
+    return this.editSlide(
+      section,
+      'Change shape',
+      () =>
+        els.forEach((el) => {
+          const { bend, ...rest } = patch;
+          setShapeParamsOp(el, rest);
+          // A line's box follows its curve.
+          const ends = bend !== undefined ? lineEndsOnCanvas(el) : null;
+          if (ends) setLineEndsOp(el, ends.from, ends.to, bend!);
+          else if (bend !== undefined) setShapeParamsOp(el, { bend });
+        }),
+      { mergeKey },
+    );
+  }
+
+  /** A line's end points and bend (canvas px). */
+  setLineEnds(el: Element, from: Pt, to: Pt, bend: number): boolean {
+    const section = el.closest('section');
+    if (!section) return false;
+    return this.editSlide(section, 'Change line', () => setLineEndsOp(el, from, to, bend));
+  }
+
+  /** New path data of a path shape (box coordinates). */
+  setShapePath(el: Element, d: string): boolean {
+    const section = el.closest('section');
+    if (!section) return false;
+    return this.editSlide(section, 'Edit points', () => setShapePathOp(el, d));
+  }
+
+  convertToPath(el: Element): boolean {
+    const section = el.closest('section');
+    if (!section) return false;
+    return this.editSlide(section, 'Convert to path', () => {
+      convertToPathOp(el);
+    });
+  }
+
+  /** The shape's text element, created (empty) if missing. */
+  addShapeText(el: Element): Element | null {
+    const existing = shapeText(el);
+    if (existing) return existing;
+    const section = el.closest('section');
+    if (!section) return null;
+    let text: Element | null = null;
+    this.editSlide(section, 'Add text', () => {
+      text = ensureShapeText(el);
+    });
+    return text;
+  }
+
+  /**
+   * Remove a shape's text element if it stayed empty. Right after "Add text" that step is dropped
+   * (no undo entry for typing nothing).
+   */
+  pruneShapeText(el: Element): void {
+    const text = shapeText(el);
+    const section = el.closest('section');
+    if (!text || !section || (text.textContent ?? '').trim()) return;
+    const last = this.history.peek();
+    const path = slidePath(section);
+    if (
+      last?.kind === 'slide' &&
+      last.label === 'Add text' &&
+      path &&
+      last.path.join('.') === path.join('.') &&
+      last.after === innerHtmlOf(section)
+    ) {
+      this.history.discardLast();
+      this.applyEntry(last, 'before');
+      return;
+    }
+    this.editSlide(section, 'Remove text', () => pruneShapeTextOp(el));
+  }
+
+  setShapeTextStyle(els: Element[], patch: Partial<ShapeTextStyle>, mergeKey?: string): boolean {
+    const section = els[0]?.closest('section');
+    if (!section) return false;
+    return this.editSlide(
+      section,
+      'Change text',
+      () => els.forEach((el) => setShapeTextStyleOp(el, patch)),
+      { mergeKey },
+    );
   }
 
   // ---- reveal.js features (Phase 4) ----

@@ -6,7 +6,7 @@ import {
   type LayerState,
 } from '@slidesmith/deck-core';
 import type { DeckSession } from '../../session/DeckSession';
-import { ColorField, Group, NumberField, SelectField } from './fields';
+import { Group, NumberField, PaintField, SelectField } from './fields';
 import type { AnimActions } from './SvgAnimPanel';
 import { flatLayers } from './SvgLayerTree';
 
@@ -102,14 +102,16 @@ export function SvgLayerPanel({ session, svg, layer, onLayer, revision, actions 
               onCommit={(v) => apply({ opacity: Math.max(0, Math.min(1, v)) })}
             />
           </div>
-          <ColorField
+          <PaintField
             label="Fill"
-            value={state.fill ?? ''}
+            value={state.fill ?? undefined}
+            emptyLabel="unchanged"
             onChange={(v) => apply({ fill: v ?? null }, `layer:${layer}:fill`)}
           />
-          <ColorField
+          <PaintField
             label="Stroke"
-            value={state.stroke ?? ''}
+            value={state.stroke ?? undefined}
+            emptyLabel="unchanged"
             onChange={(v) => apply({ stroke: v ?? null }, `layer:${layer}:stroke`)}
           />
           <div className="button-row">

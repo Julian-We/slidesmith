@@ -149,6 +149,32 @@ previous slide). The animations are stored in
 the bundled `lib/svg-anim/svg-anim.js` plugin. For decks not made by slidesmith, slidesmith asks
 once to add that plugin to `Reveal.initialize({...})`.
 
+### Shapes and drawing
+
+**Shape ▾** in the toolbar adds rectangles (also rounded), squircles, ellipses, triangles,
+polygons, stars, lines, arrows and curved arrows, or draws with the **Pen** or **Freehand**. Pick
+one, then drag on the slide (Shift: square / 45° lines) or just click for a default size; Esc
+cancels.
+
+- **Pen**: click = corner point, drag = curve, click the first point to close the shape; Esc,
+  Enter or double-click finishes an open path. **Freehand**: press, draw, release (the stroke is
+  smoothed).
+- **Design → Shape**: fill and stroke (theme colours follow the deck's theme, plus a colour-blind
+  safe palette and any colour), stroke width, dash, opacity, and per shape corner radius,
+  smoothing, apex, sides, points/inner radius, arrowheads at both ends, head size and bend.
+- Resizing keeps stroke widths, corner radii and arrowheads at their size (Shift keeps the
+  proportions). The orange handles on a selected shape change its corner radius or the depth of a
+  star; lines have handles for both ends and the bend.
+- **Convert to path** turns a shape into a path, and **Edit points…** lets you drag its points and
+  handles (double-click a point: corner ↔ smooth).
+- **Text**: double-click a shape (or press Enter) and type; colour and alignment are in
+  Design → Shape.
+
+Shapes are SVG, so everything in "SVG figures and animation" works for them too: select a shape and
+use Inspector → Animate (its layer is "shape"), the per-slide layer state, and auto-animate
+morphs between slides. They are plain HTML/SVG with inline styles and look the same without
+slidesmith.
+
 ### AI features (optional)
 
 slidesmith uses your Claude subscription through the Claude Agent SDK (no API key):

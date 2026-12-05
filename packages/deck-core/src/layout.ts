@@ -5,6 +5,7 @@
  */
 import { readStyleProps, writeStyleProps } from './style';
 import { chooseSvgPrefix, isInlineSvg, reprefixSvg, uniquifySvgDefs } from './svg-import';
+import { isShape, renderShape } from './shapes';
 
 export interface Box {
   left: number;
@@ -129,6 +130,8 @@ export function setBox(el: Element, box: Box): void {
   if (isMedia(el)) Object.assign(props, MEDIA_UNCLAMPED);
   writeStyleProps(el, props);
   if (box.rotation !== undefined) setRotation(el, box.rotation);
+  // Shapes regenerate their geometry for the new size (strokes and radii keep their size).
+  if (isShape(el)) renderShape(el);
 }
 
 /**
@@ -288,7 +291,21 @@ export function duplicateElement(el: Element): Element {
   if (isInlineSvg(copy) && slide) {
     // A second copy on the same slide: a new prefix for all of its ids.
     reprefixSvg(copy, chooseSvgPrefix(doc, slide, null));
-  } else renameIds(copy, doc, slide ?? undefined);
+  } else {
+    // Inline SVGs inside the copy (shapes) get new prefixes; other ids are renamed.
+    const nested = Array.from(copy.querySelectorAll('svg[data-ss-svg]'));
+    if (slide) {
+      // The copy isn't in the document yet: reserve the prefixes already chosen for it.
+      const taken: string[] = [];
+      for (const svg of nested) {
+        const prefix = chooseSvgPrefix(doc, slide, null, taken);
+        taken.push(prefix);
+        reprefixSvg(svg, prefix);
+      }
+    }
+    // The nested SVGs' ids are new already (and must keep their prefix form).
+    renameIds(copy, doc, slide ?? undefined, { keepSvgIds: nested.length > 0 });
+  }
   el.after(copy);
   for (const svg of [copy, ...Array.from(copy.querySelectorAll('svg[data-ss-svg]'))]) {
     if (isInlineSvg(svg)) uniquifySvgDefs(svg, doc);

@@ -14,6 +14,25 @@
  * DOM after a short pause, on blur, and before undo/navigation. The preview is never serialized.
  */
 import {
+  bendPoint,
+  bendThrough,
+  createFromPreset,
+  createPathShape,
+  fitFreehand,
+  isClosedShape,
+  isShape,
+  lineEndsOnCanvas,
+  maxRadius,
+  parsePath,
+  readBox,
+  readShape,
+  setLineEnds as setLineEndsOp,
+  setShapeParams as setShapeParamsOp,
+  shapeGroup,
+  shapeText,
+  SHAPE_PRESETS,
+  SHAPE_TEXT_ATTR,
+  type ShapePresetId,
   cleanEditedHtml,
   layerShapes,
   closestSlide,
@@ -46,7 +65,19 @@ import { PLACEHOLDER_CSS } from './thumbnail';
 import { BADGE_CSS, FUTURE_ATTR, StepBadges } from './badges';
 import { hasRenderedMath, renderMath, renderRich } from './rich';
 import { SelectionController, type PreviewHost, type SelectionInfo } from './SelectionController';
-import { dragOffset, editPathPoints, startPen, type CanvasTool } from './svg-tools';
+import {
+  boxSurface,
+  dragOffset,
+  editPathPoints,
+  pointHandles,
+  slideSurface,
+  startFreehand,
+  startPen,
+  startShapeDraw,
+  svgSurface,
+  type CanvasTool,
+  type Pt,
+} from './svg-tools';
 
 export const COMMIT_DELAY_MS = 1000;
 const READY_TIMEOUT_MS = 10_000;
@@ -200,7 +231,11 @@ export class PreviewController implements PreviewHost {
   /** Dragging the target of a move step on the canvas (ends with `editMoveStep(null)`). */
   private moveEdit: { stepId: string; end: () => void } | null = null;
   /** Pen, point editing or layer drag on the canvas (one at a time). */
-  private canvasTool: (CanvasTool & { kind: 'pen' | 'points' | 'layer' }) | null = null;
+  private canvasTool: (CanvasTool & { kind: 'pen' | 'points' | 'layer' | 'shape' }) | null = null;
+  /** Parameter handles of the selected shape (radius, star depth, line ends). */
+  private shapeHandleTool: CanvasTool | null = null;
+  /** The shape tool waiting for the canvas (toolbar state); null when none. */
+  onShapeTool: (id: ShapePresetId | 'pen' | 'freehand' | null) => void = () => {};
   /** The SVG state shown comes from a build-order step preview. */
   private stepPreview = false;
   /** Play slide started (true) or ended (false). */
@@ -211,7 +246,12 @@ export class PreviewController implements PreviewHost {
     readonly session: DeckSession,
   ) {
     this.selection = new SelectionController(this);
-    this.selection.onChange = (info) => this.onSelection(info);
+    this.selection.onChange = (info) => {
+      this.onSelection(info);
+      const el = this.pointsShape;
+      if (el && !(info.count === 1 && info.elements[0] === el)) this.endCanvasTool('points');
+      this.syncShapeHandles();
+    };
     this.unsubscribe = session.onChange((change) => this.handleChange(change));
   }
 
@@ -267,6 +307,12 @@ export class PreviewController implements PreviewHost {
   }
 
   private handleChange(change: SessionChange) {
+    this.applyChange(change);
+    if (change.kind !== 'text') this.followShapePoints();
+    this.syncShapeHandles();
+  }
+
+  private applyChange(change: SessionChange) {
     if (change.kind !== 'text') this.stopPlaying();
     // A rebuild copies the deck when it starts; edits made while it loads would patch the old
     // iframe document and be lost, so they trigger one more rebuild instead.
@@ -652,6 +698,7 @@ export class PreviewController implements PreviewHost {
       if (!this.selection.getSelected().includes(el)) this.selection.select([el]);
       return;
     }
+    if (isShape(el)) this.prepareShapeText(el);
     const blocks = findEditableBlocks(section).filter((b) => el === b || el.contains(b));
     const previews = blocks.map((b) => this.previewOf(b)).filter((p): p is HTMLElement => !!p);
     const block = previews.find((p) => p.contains(target)) ?? previews[0];
@@ -771,6 +818,8 @@ export class PreviewController implements PreviewHost {
     if (!block) return;
     this.commit();
     this.editing = null;
+    const deckBlock = this.deckOf(block);
+    const shape = deckBlock?.hasAttribute(SHAPE_TEXT_ATTR) ? deckBlock.parentElement : null;
     if (block.isConnected) {
       block.removeAttribute('contenteditable');
       block.removeAttribute('spellcheck');
@@ -779,6 +828,9 @@ export class PreviewController implements PreviewHost {
       if (win) renderMath(win, block);
     }
     this.selection.setEditing(false);
+    // A shape's text that stayed empty goes again.
+    if (shape) this.session.pruneShapeText(shape);
+    this.syncShapeHandles();
   }
 
   openSpecialEditor(el: Element): boolean {
@@ -795,6 +847,10 @@ export class PreviewController implements PreviewHost {
   }
 
   gesture(active: boolean) {
+    if (active) {
+      this.shapeHandleTool?.end();
+      this.shapeHandleTool = null;
+    }
     if (active) this.badges.hide();
     else this.badges.update();
   }
@@ -1056,11 +1112,16 @@ export class PreviewController implements PreviewHost {
   // ---- canvas tools (pen, path points, layer drag) ----
 
   /** End the canvas tool (only if it is of `kind`, when given). */
-  private endCanvasTool(kind?: 'pen' | 'points' | 'layer') {
+  private endCanvasTool(kind?: 'pen' | 'points' | 'layer' | 'shape') {
     const tool = this.canvasTool;
     if (!tool || (kind && tool.kind !== kind)) return;
     this.canvasTool = null;
     tool.end();
+    if (tool.kind === 'points' && this.pointsShape && !this.reattaching) {
+      this.pointsShape = null;
+      this.onPointsShape(null);
+    }
+    this.syncShapeHandles();
   }
 
   /** Draw a motion path with the pen in an inline SVG (deck element); `done` gets its data. */
@@ -1073,7 +1134,7 @@ export class PreviewController implements PreviewHost {
     this.stopEditing();
     const tool = {
       kind: 'pen' as const,
-      ...startPen(target, [win, window], (d) => {
+      ...startPen(svgSurface(target), [win, window], (d) => {
         if (this.canvasTool === tool) this.canvasTool = null;
         done(d);
       }),
@@ -1095,6 +1156,296 @@ export class PreviewController implements PreviewHost {
     const tool = target && editPathPoints(target, (d) => this.session.setMotionPathD(path, d));
     if (tool && !this.playing) this.canvasTool = { kind: 'points', ...tool };
     else tool?.end();
+    this.syncShapeHandles();
+  }
+
+  // ---- shapes (Phase 5c) ----
+
+  private slidesPreview(): HTMLElement | null {
+    return (this.document()?.querySelector('.reveal .slides') as HTMLElement | null) ?? null;
+  }
+
+  /**
+   * Draw a new shape on the current slide: a preset (drag a box or line, or click for the default
+   * size), a pen path or a freehand stroke. The new shape is selected.
+   */
+  drawShape(id: ShapePresetId | 'pen' | 'freehand'): boolean {
+    const section = this.currentDeckSlide();
+    const slides = this.slidesPreview();
+    const win = this.window();
+    if (!section || !slides || !win || this.playing || this.session.getSnapshot().readOnly) {
+      return false;
+    }
+    this.editMoveStep(null);
+    this.endCanvasTool();
+    this.stopEditing();
+    this.selection.select([]);
+    const surface = slideSurface(slides, this.canvasSize());
+    const windows = [win, window];
+    let tool: (CanvasTool & { kind: 'shape' }) | null = null;
+    const finish = (build: ((doc: Document, prefix: string) => Element) | null) => {
+      if (this.canvasTool === tool) this.canvasTool = null;
+      this.onShapeTool(null);
+      const el = build ? this.session.addShape(section, build) : null;
+      if (el) this.selection.select([el]);
+      else this.syncShapeHandles();
+    };
+    if (id === 'pen') {
+      tool = {
+        kind: 'shape',
+        ...startPen(
+          surface,
+          windows,
+          (d, closed) => {
+            const parsed = d ? parsePath(d) : null;
+            finish(
+              parsed ? (doc, prefix) => createPathShape(doc, parsed.anchors, closed, prefix) : null,
+            );
+          },
+          { closable: true },
+        ),
+      };
+    } else if (id === 'freehand') {
+      tool = {
+        kind: 'shape',
+        ...startFreehand(surface, windows, (points) => {
+          finish(
+            points
+              ? (doc, prefix) => createPathShape(doc, fitFreehand(points), false, prefix)
+              : null,
+          );
+        }),
+      };
+    } else {
+      const preset = SHAPE_PRESETS.find((p) => p.id === id);
+      if (!preset) {
+        surface.dispose?.();
+        return false;
+      }
+      const line = preset.params.type === 'line';
+      tool = {
+        kind: 'shape',
+        ...startShapeDraw(surface, windows, line ? 'line' : 'box', (r) => {
+          if (!r) return finish(null);
+          if (line) {
+            const ends = r.click
+              ? { from: { x: r.from.x - 160, y: r.from.y }, to: { x: r.from.x + 160, y: r.from.y } }
+              : { from: r.from, to: r.to };
+            const zero = { left: 0, top: 0, width: 0, height: 0 };
+            return finish((doc, prefix) => createFromPreset(doc, id, zero, prefix, ends));
+          }
+          const square = ['squircle', 'ellipse', 'polygon', 'star'].includes(id);
+          const box = r.click
+            ? {
+                left: r.from.x - (square ? 120 : 160),
+                top: r.from.y - (square ? 120 : 100),
+                width: square ? 240 : 320,
+                height: square ? 240 : 200,
+              }
+            : {
+                left: Math.min(r.from.x, r.to.x),
+                top: Math.min(r.from.y, r.to.y),
+                width: Math.max(8, Math.abs(r.to.x - r.from.x)),
+                height: Math.max(8, Math.abs(r.to.y - r.from.y)),
+              };
+          finish((doc, prefix) => createFromPreset(doc, id, box, prefix));
+        }),
+      };
+    }
+    this.canvasTool = tool;
+    this.syncShapeHandles();
+    this.onShapeTool(id);
+    return true;
+  }
+
+  /** Cancel a shape tool waiting for the canvas. */
+  cancelShapeTool() {
+    this.endCanvasTool('shape');
+    this.onShapeTool(null);
+  }
+
+  /** The path shape whose points are being edited (stays on while it is selected). */
+  private pointsShape: Element | null = null;
+  private reattaching = false;
+  onPointsShape: (el: Element | null) => void = () => {};
+
+  /** Edit the points of a path shape (deck element) on the canvas; null ends it. */
+  editShapePoints(el: Element | null) {
+    if (!el) {
+      if (this.pointsShape) this.endCanvasTool('points');
+      return;
+    }
+    this.editMoveStep(null);
+    this.endCanvasTool();
+    this.stopEditing();
+    this.pointsShape = el;
+    this.onPointsShape(el);
+    this.attachShapePoints();
+  }
+
+  private attachShapePoints() {
+    const el = this.pointsShape;
+    const preview = el && (this.previewOf(el) as HTMLElement | null);
+    const g = preview && shapeGroup(preview);
+    const body = g?.querySelector(':scope > path:not([data-ss-head])') as SVGPathElement | null;
+    const svg = body?.ownerSVGElement;
+    const slides = this.slidesPreview();
+    const tool =
+      el && preview && body && svg && slides && !this.playing
+        ? editPathPoints(
+            body,
+            (d) => this.session.setShapePath(el, d),
+            boxSurface(preview, svg, slides, this.canvasSize().width, {
+              width: readBox(el).width ?? 1,
+              height: readBox(el).height ?? 1,
+              rotation: readBox(el).rotation,
+            }),
+          )
+        : null;
+    if (tool) this.canvasTool = { kind: 'points', ...tool };
+    else if (this.pointsShape) {
+      this.pointsShape = null;
+      this.onPointsShape(null);
+    }
+    this.syncShapeHandles();
+  }
+
+  /** After a change: point editing follows the re-rendered shape, or ends. */
+  private followShapePoints() {
+    const el = this.pointsShape;
+    if (!el) return;
+    const selected = this.selection.getSelected();
+    const keep =
+      el.isConnected &&
+      readShape(el)?.type === 'path' &&
+      selected.length === 1 &&
+      selected[0] === el &&
+      this.canvasTool?.kind === 'points';
+    if (!keep) {
+      if (this.canvasTool?.kind === 'points') this.endCanvasTool('points');
+      else {
+        this.pointsShape = null;
+        this.onPointsShape(null);
+      }
+      return;
+    }
+    this.reattaching = true;
+    try {
+      this.endCanvasTool('points');
+    } finally {
+      this.reattaching = false;
+    }
+    this.attachShapePoints();
+  }
+
+  /** (Re)attach the parameter handles of the selected shape, or remove them. */
+  private syncShapeHandles() {
+    this.shapeHandleTool?.end();
+    this.shapeHandleTool = null;
+    const selected = this.selection.getSelected();
+    const el = selected.length === 1 ? selected[0]! : null;
+    const p = el && readShape(el);
+    if (!el || !p || this.canvasTool || this.playing || this.editing) return;
+    if (this.session.getSnapshot().readOnly) return;
+    const preview = this.previewOf(el) as HTMLElement | null;
+    const svg = preview?.querySelector(':scope > svg') as SVGSVGElement | null;
+    const slides = this.slidesPreview();
+    if (!preview || !svg || !slides) return;
+    const canvas = this.canvasSize();
+    if (p.type === 'line') {
+      const ends = () => lineEndsOnCanvas(preview);
+      let next: { from: Pt; to: Pt; bend: number } | null = null;
+      this.shapeHandleTool = pointHandles(
+        slideSurface(slides, canvas),
+        () => {
+          const e = ends();
+          return e ? [e.from, e.to, bendPoint(e.from, e.to, e.bend)] : [];
+        },
+        (i, q, ev) => {
+          const e = ends();
+          if (!e) return;
+          const snap = (from: Pt, to: Pt) => {
+            if (!ev.shiftKey) return to;
+            const len = Math.hypot(to.x - from.x, to.y - from.y);
+            const a =
+              Math.round(Math.atan2(to.y - from.y, to.x - from.x) / (Math.PI / 4)) * (Math.PI / 4);
+            return { x: from.x + len * Math.cos(a), y: from.y + len * Math.sin(a) };
+          };
+          next =
+            i === 0
+              ? { ...e, from: snap(e.to, q) }
+              : i === 1
+                ? { ...e, to: snap(e.from, q) }
+                : { ...e, bend: bendThrough(e.from, e.to, q) };
+          // Close to straight snaps straight.
+          if (i === 2 && Math.abs(next.bend) < 8) next.bend = 0;
+          setLineEndsOp(preview, next.from, next.to, next.bend);
+        },
+        () => {
+          if (next) this.session.setLineEnds(el, next.from, next.to, next.bend);
+        },
+      );
+      return;
+    }
+    const b = readBox(el);
+    const w = b.width ?? 1;
+    const h = b.height ?? 1;
+    const surface = () =>
+      boxSurface(preview, svg, slides, canvas.width, { width: w, height: h, rotation: b.rotation });
+    const MIN = 12; // keeps the handle clear of Moveable's corner handle
+    if (p.type === 'rect' || p.type === 'squircle') {
+      const radius = () => {
+        const cur = readShape(preview);
+        const r = cur?.radius ?? (cur?.type === 'squircle' ? Math.min(w, h) * 0.22 : 0);
+        return Math.min(r, maxRadius(w, h));
+      };
+      let r0: number | null = null;
+      this.shapeHandleTool = pointHandles(
+        surface(),
+        () => {
+          const r = Math.max(radius(), MIN);
+          return [{ x: r, y: r }];
+        },
+        (_i, q) => {
+          r0 = Math.round(Math.min(Math.max((q.x + q.y) / 2, 0), maxRadius(w, h)));
+          setShapeParamsOp(preview, { radius: r0 });
+        },
+        () => {
+          if (r0 !== null) this.session.setShapeParams([el], { radius: r0 });
+        },
+      );
+    } else if (p.type === 'star') {
+      const g = shapeGroup(preview);
+      const inner0 = p.inner ?? 0.45;
+      const body = g?.querySelector(':scope > path:not([data-ss-head])');
+      const a1 = body && parsePath(body.getAttribute('d') ?? '')?.anchors[1];
+      if (!a1) return;
+      const c = { x: w / 2, y: h / 2 };
+      const d0 = Math.hypot(a1.x - c.x, a1.y - c.y) || 1;
+      let inner: number | null = null;
+      this.shapeHandleTool = pointHandles(
+        surface(),
+        () => {
+          const cur = readShape(preview)?.inner ?? inner0;
+          const k = cur / inner0;
+          return [{ x: c.x + (a1.x - c.x) * k, y: c.y + (a1.y - c.y) * k }];
+        },
+        (_i, q) => {
+          const k = Math.hypot(q.x - c.x, q.y - c.y) / d0;
+          inner = Math.round(Math.min(0.95, Math.max(0.05, inner0 * k)) * 100) / 100;
+          setShapeParamsOp(preview, { inner });
+        },
+        () => {
+          if (inner !== null) this.session.setShapeParams([el], { inner });
+        },
+      );
+    }
+  }
+
+  /** Before typing into a shape: create its text element (closed shapes only). */
+  prepareShapeText(el: Element) {
+    const p = readShape(el);
+    if (p && isClosedShape(p) && !shapeText(el)) this.session.addShapeText(el);
   }
 
   /**

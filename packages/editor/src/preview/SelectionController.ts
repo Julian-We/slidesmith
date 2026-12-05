@@ -12,6 +12,9 @@
  * nothing changes, the preview is restored.
  */
 import {
+  isShape,
+  readShape,
+  renderShape,
   getFragmentEffect,
   isList,
   isListOneByOne,
@@ -49,6 +52,8 @@ export interface PreviewHost {
   canvasSize(): { width: number; height: number };
   editingBlock(): HTMLElement | null;
   startEditing(block: HTMLElement, point?: { x: number; y: number }, selectAll?: boolean): void;
+  /** Create a shape's text element before typing into it. */
+  prepareShapeText(el: Element): void;
   stopEditing(): void;
   /** Open the code panel / math dialog for a code or math block; false for other elements. */
   openSpecialEditor(el: Element): boolean;
@@ -269,10 +274,12 @@ export class SelectionController {
         m[key] = value;
       }
     };
-    set('resizable', !!single);
-    set('rotatable', !!single);
+    // Lines are edited with their end-point handles.
+    const line = single ? readShape(single)?.type === 'line' : false;
+    set('resizable', !!single && !line);
+    set('rotatable', !!single && !line);
     set('renderDirections', fixed ? ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se'] : ['w', 'e']);
-    set('keepRatio', !!single && isMedia(single) && this.keepRatio);
+    set('keepRatio', !!single && this.ratioLocked(single));
     const guidelines = sectionPreview ? [sectionPreview, ...others] : others;
     const current = this.guidelines;
     if (current.length !== guidelines.length || guidelines.some((g, i) => current[i] !== g)) {
@@ -304,11 +311,19 @@ export class SelectionController {
     m.target = target;
   }
 
-  /** Shift toggles the aspect ratio lock for media while resizing. */
+  /** Media keep their aspect ratio unless Shift is down; shapes only while Shift is down. */
+  private ratioLocked(el: Element): boolean {
+    if (isMedia(el)) return this.keepRatio;
+    return isShape(el) && !this.keepRatio;
+  }
+
+  /** Shift toggles the aspect ratio lock while resizing. */
   setShift(down: boolean) {
     this.keepRatio = !down;
     const single = this.selected.length === 1 ? this.selected[0]! : null;
-    if (this.moveable && single && isMedia(single)) this.moveable.keepRatio = this.keepRatio;
+    if (this.moveable && single && (isMedia(single) || isShape(single))) {
+      this.moveable.keepRatio = this.ratioLocked(single);
+    }
   }
 
   updateRect() {
@@ -443,6 +458,8 @@ export class SelectionController {
         props.height = `${e.height}px`;
       }
       writeStyleProps(e.target, props);
+      // Shapes regenerate their geometry live (strokes and radii keep their size).
+      if (isShape(lb.el)) renderShape(e.target);
     });
     m.on('resizeEnd', (e) => endGesture(e.isDrag, 'Resize'));
 
@@ -577,6 +594,7 @@ export class SelectionController {
     const section = this.host.currentDeckSlide();
     if (!el || !section) return false;
     if (this.host.openSpecialEditor(el)) return true;
+    if (isShape(el)) this.host.prepareShapeText(el);
     const block = findEditableBlocks(section).find((b) => el === b || el.contains(b));
     const preview = block ? this.host.previewOf(block) : null;
     if (!preview) return false;

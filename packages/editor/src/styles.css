@@ -1038,3 +1038,84 @@ button.link.small {
   gap: 6px;
   margin: 4px 0;
 }
+
+/* ---- Phase 5c: shapes ---- */
+.menu-anchor {
+  position: relative;
+}
+.menu {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+}
+.shape-menu {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(150px, 1fr));
+  gap: 2px;
+}
+.shape-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  white-space: nowrap;
+}
+.shape-menu button:hover {
+  background: var(--bg);
+}
+.paint-field {
+  display: grid;
+  grid-template-columns: 7.5em 1fr;
+  gap: 4px 6px;
+  align-items: center;
+}
+.paint-field .swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  align-items: center;
+}
+.paint-field .paint-text {
+  grid-column: 2;
+  min-width: 0;
+  font-size: 12px;
+}
+.swatch {
+  width: 18px;
+  height: 18px;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.swatch[aria-pressed='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.swatch.none {
+  background: linear-gradient(
+    to top right,
+    transparent calc(50% - 1px),
+    #d33 calc(50% - 1px),
+    #d33 calc(50% + 1px),
+    transparent calc(50% + 1px)
+  );
+}
+.swatch-gap {
+  width: 4px;
+}
+.swatch-picker {
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+}

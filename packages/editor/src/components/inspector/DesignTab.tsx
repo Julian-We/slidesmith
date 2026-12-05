@@ -8,6 +8,8 @@ interface Props {
   selection: SelectionCommands;
   /** Per-slide state of the selected SVG's groups (when an inline SVG is selected). */
   svgLayer?: ReactNode;
+  /** Shape styling (when shapes are selected). */
+  shape?: ReactNode;
 }
 
 const ALIGN: { edge: AlignEdge; label: string; title: string }[] = [
@@ -30,7 +32,7 @@ const ARRANGE = [
 ] as const;
 
 /** Position, size, rotation, alignment, stacking and alt text of the selection. */
-export function DesignTab({ info, selection, svgLayer }: Props) {
+export function DesignTab({ info, selection, svgLayer, shape }: Props) {
   if (!info.count) {
     return (
       <p className="muted small inspector-hint">
@@ -154,7 +156,10 @@ export function DesignTab({ info, selection, svgLayer }: Props) {
           />
         </Group>
       )}
-      {s?.hasText && <p className="muted small">Double-click or Enter to edit the text.</p>}
+      {shape}
+      {s?.hasText && !shape && (
+        <p className="muted small">Double-click or Enter to edit the text.</p>
+      )}
       {svgLayer}
     </>
   );

@@ -299,9 +299,14 @@ export function isInlineSvg(el: Element | null | undefined): boolean {
 }
 
 /** The SVG's prefix for a new copy of `src` on `section` (reused from other slides). */
-export function chooseSvgPrefix(doc: Document, section: Element, src: string | null): string {
+export function chooseSvgPrefix(
+  doc: Document,
+  section: Element,
+  src: string | null,
+  reserved: readonly string[] = [],
+): string {
   const all = Array.from(doc.querySelectorAll(`svg[${SVG_PREFIX_ATTR}]`));
-  const used = new Set(all.map((s) => s.getAttribute(SVG_PREFIX_ATTR)));
+  const used = new Set([...all.map((s) => s.getAttribute(SVG_PREFIX_ATTR)), ...reserved]);
   const onSlide = new Set(
     all.filter((s) => s.closest('section') === section).map((s) => s.getAttribute(SVG_PREFIX_ATTR)),
   );

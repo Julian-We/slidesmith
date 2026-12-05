@@ -73,6 +73,17 @@ export class History {
     return entry;
   }
 
+  /** The newest undo entry. */
+  peek(): HistoryEntry | undefined {
+    return this.past[this.past.length - 1];
+  }
+
+  /** Drop the newest undo entry without making it redoable (the caller restores its state). */
+  discardLast(): HistoryEntry | undefined {
+    this.lastMerge = null;
+    return this.past.pop();
+  }
+
   get canUndo(): boolean {
     return this.past.length > 0;
   }

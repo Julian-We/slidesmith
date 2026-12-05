@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { isInlineSvg } from '@slidesmith/deck-core';
+import { isInlineSvg, isShape, shapeSvg } from '@slidesmith/deck-core';
 import type { SelectionCommands, SelectionInfo } from '../../preview/SelectionController';
 import type { DeckSession, SessionSnapshot } from '../../session/DeckSession';
 import { AnimateTab, type AnimateMode } from './AnimateTab';
@@ -8,6 +8,7 @@ import { LayersTab } from './LayersTab';
 import { SetupTab } from './SetupTab';
 import type { AnimActions } from './SvgAnimPanel';
 import { layerIds } from './SvgLayerTree';
+import { ShapePanel } from './ShapePanel';
 import { SvgLayerPanel } from './SvgLayerPanel';
 
 export type InspectorTab = 'design' | 'animate' | 'layers' | 'setup';
@@ -44,6 +45,9 @@ interface Props {
   /** Outline an SVG layer (deck element) in the preview. */
   onHighlightLayer: (el: Element | null) => void;
   onMakeAnimatable: (img: Element, file?: File) => void;
+  /** Point editing of a path shape on the canvas (null ends it) and the shape being edited. */
+  onEditShapePoints: (el: Element | null) => void;
+  pointsShape: Element | null;
 }
 
 /** Right sidebar: Design, Animate, Layers and Setup of the selection / slide / deck. */
@@ -52,7 +56,16 @@ export function Inspector(props: Props) {
   const [tab, setTab] = useState<InspectorTab>(storedTab);
   const [mode, setMode] = useState<AnimateMode>('object');
   const [layerChoice, setLayer] = useState<string | null>(null);
-  const selectedSvg = info.count === 1 && isInlineSvg(info.elements[0]) ? info.elements[0]! : null;
+  const first = info.count === 1 ? info.elements[0]! : null;
+  // A shape animates through its inner SVG.
+  const selectedSvg = first
+    ? isInlineSvg(first)
+      ? first
+      : isShape(first)
+        ? shapeSvg(first)
+        : null
+    : null;
+  const shapes = info.elements.filter((el) => isShape(el));
   // The chosen layer only counts while its SVG is selected.
   const layer =
     selectedSvg && layerChoice && layerIds(selectedSvg).has(layerChoice) ? layerChoice : null;
@@ -127,6 +140,17 @@ export function Inspector(props: Props) {
             <DesignTab
               info={info}
               selection={selection}
+              shape={
+                shapes.length > 0 && (
+                  <ShapePanel
+                    session={props.session}
+                    shapes={shapes}
+                    revision={snap.revision}
+                    onEditPoints={props.onEditShapePoints}
+                    editingPoints={!!props.pointsShape && shapes.includes(props.pointsShape)}
+                  />
+                )
+              }
               svgLayer={
                 selectedSvg && (
                   <SvgLayerPanel

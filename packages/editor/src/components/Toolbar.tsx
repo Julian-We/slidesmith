@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { REVEAL_THEMES } from '@slidesmith/deck-core';
 import type { SaveState, SessionSnapshot } from '../session/DeckSession';
+import { ShapeMenu, type ShapeTool } from './ShapeMenu';
 
 const SAVE_LABELS: Record<SaveState, string> = {
   saved: 'Saved',
@@ -27,6 +28,9 @@ interface Props {
   onImages: (files: File[]) => void;
   onCode: () => void;
   onMath: () => void;
+  shapeTool: ShapeTool | null;
+  onShape: (tool: ShapeTool) => void;
+  onCancelShape: () => void;
   onPresent: () => void;
 }
 
@@ -66,6 +70,12 @@ export function Toolbar(props: Props) {
       <button type="button" onClick={props.onTextBox} disabled={snap.readOnly}>
         Text box
       </button>
+      <ShapeMenu
+        disabled={snap.readOnly}
+        active={props.shapeTool}
+        onTool={props.onShape}
+        onCancel={props.onCancelShape}
+      />
       <button
         type="button"
         onClick={() => fileInput.current?.click()}

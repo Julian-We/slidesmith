@@ -44,6 +44,8 @@ const ORIG_TRANSFORM = 'data-ss-orig-transform';
 const ORIG_OPACITY = 'data-ss-orig-opacity';
 const ORIG_FILL = 'data-ss-orig-fill';
 const ORIG_STROKE = 'data-ss-orig-stroke';
+/** Arrowheads of shapes filled with the stroke colour. */
+const FILLED_HEAD = '[data-ss-head="fill"]';
 export const MOTION_PATH_ATTR = 'data-ss-motion-path';
 const SHAPES = 'path, circle, ellipse, rect, polygon, polyline, text, use';
 const GEOMETRY = 'path, line, polyline, polygon, circle, ellipse, rect';
@@ -95,9 +97,10 @@ export function layerShapes(el: Element): Element[] {
   return [...(el.matches(SHAPES) ? [el] : []), ...Array.from(el.querySelectorAll(SHAPES))];
 }
 
-/** Shapes that get the fill colour (stroke-only shapes stay unfilled). */
+/** Shapes that get the fill colour (stroke-only shapes and arrowheads stay as they are). */
 function fillShapes(el: Element): Element[] {
   return layerShapes(el).filter((s) => {
+    if (s.matches(FILLED_HEAD)) return false;
     const fill = readStyleProps(s, ['fill']).fill ?? s.getAttribute('fill');
     return s.hasAttribute(ORIG_FILL) || fill?.trim() !== 'none';
   });
@@ -120,7 +123,9 @@ function declaresStroke(shape: Element): boolean {
 function strokeShapes(el: Element, stroked?: readonly number[]): Element[] {
   const measured = stroked && new Set(stroked);
   return layerShapes(el).filter(
-    (s, i) => s.hasAttribute(ORIG_STROKE) || (measured ? measured.has(i) : declaresStroke(s)),
+    (s, i) =>
+      !s.matches(FILLED_HEAD) &&
+      (s.hasAttribute(ORIG_STROKE) || (measured ? measured.has(i) : declaresStroke(s))),
   );
 }
 
@@ -176,6 +181,13 @@ export function writeLayerState(
   } else restoreAttr(el, 'opacity', origOpacity);
   writeColour(fillShapes(el), 'fill', ORIG_FILL, layer.fill);
   writeColour(strokeShapes(el, stroked), 'stroke', ORIG_STROKE, layer.stroke);
+  // Filled arrowheads (shapes) are filled with the stroke colour.
+  writeColour(
+    layerShapes(el).filter((s) => s.matches(FILLED_HEAD)),
+    'fill',
+    ORIG_STROKE,
+    layer.stroke,
+  );
   if (isLayerIdentity(layer)) {
     el.removeAttribute(LAYER_STATE_ATTR);
     el.removeAttribute(ORIG_TRANSFORM);

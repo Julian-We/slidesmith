@@ -178,3 +178,5 @@ export * from './anim-schema';
 export * from './svg-import';
 export * from './svg-anim-model';
 export * from './svg-layers';
+export * from './shapes';
+export * from './path-data';

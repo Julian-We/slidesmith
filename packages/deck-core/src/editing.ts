@@ -39,7 +39,8 @@ export function findEditableBlocks(section: Element): Element[] {
     if (
       el.localName === 'div' &&
       !(el.textContent ?? '').trim() &&
-      !el.hasAttribute('data-placeholder')
+      !el.hasAttribute('data-placeholder') &&
+      !el.hasAttribute('data-ss-shape-text')
     )
       continue;
     result.push(el);

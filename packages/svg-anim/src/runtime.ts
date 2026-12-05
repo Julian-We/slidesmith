@@ -131,12 +131,29 @@ export function readLayer(el: Element): LayerState {
       scale: num(v.scale, 1),
       rotate: num(v.rotate, 0),
       opacity: num(v.opacity, 1),
-      fill: typeof v.fill === 'string' ? v.fill : null,
-      stroke: typeof v.stroke === 'string' ? v.stroke : null,
+      fill: typeof v.fill === 'string' ? resolveColour(el, v.fill) : null,
+      stroke: typeof v.stroke === 'string' ? resolveColour(el, v.stroke) : null,
     };
   } catch {
     return { ...NO_LAYER };
   }
+}
+
+/**
+ * Theme colours (`var(--r-…, fallback)`) as computed colours: keyframes get plain values (not
+ * every browser resolves `var()` in Web Animations keyframes).
+ */
+function resolveColour(el: Element, value: string): string {
+  if (!value.includes('var(')) return value;
+  const svg = (el as SVGElement).ownerSVGElement ?? el.closest('svg');
+  const view = el.ownerDocument.defaultView;
+  if (!svg || !view) return value;
+  const probe = el.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'g');
+  probe.setAttribute('style', `fill: ${value}`);
+  svg.append(probe);
+  const fill = view.getComputedStyle(probe).fill;
+  probe.remove();
+  return fill && !fill.includes('var(') ? fill : value;
 }
 
 const isLayerIdentity = (l: LayerState) =>
@@ -476,6 +493,11 @@ export class SlideAnimator {
       for (const shape of this.measure(el).shapes) {
         const kf = (s: VisualState): Keyframe => {
           const k: Keyframe = {};
+          if (shape.el.getAttribute('data-ss-head') === 'fill') {
+            // Arrowheads of shapes are filled with the stroke colour.
+            k.fill = s.stroke ?? shape.fill;
+            return k;
+          }
           if (shape.fill !== 'none') k.fill = s.fill ?? shape.fill;
           if (shape.stroke !== 'none') k.stroke = s.stroke ?? shape.stroke;
           return k;
