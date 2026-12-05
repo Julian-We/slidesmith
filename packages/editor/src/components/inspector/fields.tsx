@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { isValidColor } from '@slidesmith/deck-core';
 
 /** A number field that commits on Enter or blur (re-mount it with `key` when the value changes). */
 export function NumberField(props: {
@@ -116,3 +117,47 @@ export function Group(props: { title: string; children: ReactNode }) {
 }
 
 export const effectLabel = (e: string) => e.charAt(0).toUpperCase() + e.slice(1).replace(/-/g, ' ');
+
+/** Colour text input; re-mounted with `key` when the value changes from outside. */
+function ColorText(props: {
+  label: string;
+  value: string;
+  onChange: (v: string | undefined) => void;
+}) {
+  const [text, setText] = useState(props.value);
+  return (
+    <input
+      aria-label={props.label}
+      value={text}
+      placeholder="unchanged"
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        const v = text.trim();
+        if (!v) props.onChange(undefined);
+        else if (isValidColor(v)) props.onChange(v);
+        else setText(props.value);
+      }}
+      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+    />
+  );
+}
+
+export function ColorField(props: {
+  label: string;
+  value: string;
+  onChange: (v: string | undefined) => void;
+}) {
+  const hex = /^#[0-9a-f]{6}$/i.test(props.value) ? props.value : '#000000';
+  return (
+    <label className="field color-field">
+      <span>{props.label}</span>
+      <input
+        type="color"
+        aria-label={`${props.label} colour`}
+        value={hex}
+        onChange={(e) => props.onChange(e.target.value)}
+      />
+      <ColorText key={props.value} {...props} />
+    </label>
+  );
+}

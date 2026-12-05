@@ -1,0 +1,42 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      svg * {
+        transform-box: view-box;
+        transform-origin: 0 0;
+      }
+    </style>
+  </head>
+  <body style="margin: 0">
+    <svg id="s" viewBox="0 0 400 200" width="800" height="400">
+      <g transform="matrix(1,0,0,1,10,0)">
+        <g id="t" transform="matrix(1,0,0,1,0,0)">
+          <rect x="50" y="50" width="40" height="40" fill="red" />
+        </g>
+      </g>
+    </svg>
+    <script>
+      const t = document.getElementById('t');
+      // hold: moved by +100 (replace)
+      t.animate(
+        [
+          { transform: 'matrix(1,0,0,1,100,0)', opacity: 1 },
+          { transform: 'matrix(1,0,0,1,100,0)', opacity: 1 },
+        ],
+        { duration: 0, fill: 'forwards' },
+      );
+      // loop on top: scale 2 about the local bbox centre (70,70), and opacity -0.5
+      window.loop = t.animate(
+        [
+          { transform: 'translate(70px,70px) scale(1) translate(-70px,-70px)', opacity: 0 },
+          { transform: 'translate(70px,70px) scale(2) translate(-70px,-70px)', opacity: -0.5 },
+        ],
+        { duration: 1000, fill: 'both', composite: 'add', iterations: Infinity },
+      );
+      loop.pause();
+      loop.currentTime = 999.9;
+    </script>
+  </body>
+</html>

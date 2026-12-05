@@ -1031,3 +1031,10 @@ button.link.small {
 .color-field {
   grid-template-columns: 7.5em auto 1fr;
 }
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0;
+}

@@ -42,6 +42,9 @@ export function canAutoAnimate(section: Element): boolean {
 /** Key reveal.js would match two elements by (roughly), or null. */
 function matchKey(el: Element): string | null {
   const name = el.localName;
+  // Inline SVGs (same file → same id prefix): reveal.js would otherwise fade the whole figure in.
+  const prefix = name === 'svg' ? el.getAttribute('data-ss-svg') : null;
+  if (prefix) return `svg:${prefix}`;
   if (name === 'img' || name === 'video' || name === 'iframe') {
     const src = el.getAttribute('src');
     return src ? `${name}:${src}` : null;

@@ -9,7 +9,17 @@ export interface Step {
   id: string;
   target: string;
   trigger: 'click' | 'with-previous' | 'after-previous' | 'entry';
-  type: 'appear' | 'disappear' | 'highlight' | 'move' | 'scale' | 'rotate' | 'color' | 'opacity';
+  type:
+    | 'appear'
+    | 'disappear'
+    | 'highlight'
+    | 'move'
+    | 'scale'
+    | 'rotate'
+    | 'color'
+    | 'opacity'
+    | 'path'
+    | 'loop';
   each?: boolean;
   stagger?: number;
   duration?: number;
@@ -22,6 +32,13 @@ export interface Step {
   to?: number;
   fill?: string;
   stroke?: string;
+  path?: string;
+  snap?: boolean;
+  orient?: boolean;
+  loop?: 'pulse' | 'wiggle' | 'blink' | 'float' | 'spin';
+  period?: number;
+  strength?: number;
+  repeat?: number;
 }
 
 export const DEFAULT_DURATION = 600;
@@ -74,6 +91,68 @@ export interface Resolver<E> {
   children(el: E): E[];
   /** The other element children of the element's parent (for "dim others"). */
   siblings(el: E): E[];
+  /**
+   * The change a path step makes to `el` (root units / degrees) when it starts in state `from`
+   * (snap: depends on where the element is). Missing: no movement.
+   */
+  pathDelta?(step: Step, el: E, from: VisualState): PathDelta;
+}
+
+export interface PathDelta {
+  dx: number;
+  dy: number;
+  rotate: number;
+}
+
+/**
+ * Per-slide state of a group, edited on the canvas and stored on that slide's SVG copy
+ * (`data-ss-state`); steps animate on top of it. Relative to the group's original markup.
+ */
+export interface LayerState {
+  dx: number;
+  dy: number;
+  scale: number;
+  rotate: number;
+  opacity: number;
+  fill: string | null;
+  stroke: string | null;
+}
+
+export const NO_LAYER: Readonly<LayerState> = Object.freeze({
+  dx: 0,
+  dy: 0,
+  scale: 1,
+  rotate: 0,
+  opacity: 1,
+  fill: null,
+  stroke: null,
+});
+
+/** A step state on top of a layer state, as one visual state relative to the original markup. */
+export function compose(layer: LayerState, s: VisualState): VisualState {
+  return {
+    ...s,
+    dx: layer.dx + s.dx,
+    dy: layer.dy + s.dy,
+    scale: layer.scale * s.scale,
+    rotate: layer.rotate + s.rotate,
+    opacity: layer.opacity * s.opacity,
+    fill: s.fill ?? layer.fill,
+    stroke: s.stroke ?? layer.stroke,
+  };
+}
+
+/** The layer state that shows `s` (a composed state) without any steps (for "end state"). */
+export function toLayer(s: VisualState): LayerState {
+  return {
+    dx: s.dx,
+    dy: s.dy,
+    scale: s.scale * s.pop,
+    rotate: s.rotate,
+    opacity: s.opacity * (s.dim ? DIM : 1),
+    fill: s.fill,
+    stroke: s.stroke,
+  };
 }
 
 /** The elements a step animates, in stagger order. */
@@ -87,10 +166,17 @@ export function get<E>(states: States<E>, el: E): VisualState {
   return states.get(el) ?? INITIAL;
 }
 
-/** The state of `el` after `step` (from `before`). */
-export function apply(step: Step, before: VisualState): VisualState {
+/** The state of `el` after `step` (from `before`; `path` = the path step's change). */
+export function apply(step: Step, before: VisualState, path?: PathDelta): VisualState {
   const s = { ...before };
   switch (step.type) {
+    case 'path':
+      s.dx += path?.dx ?? 0;
+      s.dy += path?.dy ?? 0;
+      s.rotate += path?.rotate ?? 0;
+      break;
+    case 'loop':
+      break;
     case 'appear':
       s.opacity = 1;
       s.pop = 1;
@@ -150,7 +236,11 @@ export function initialStates<E>(steps: readonly Step[], r: Resolver<E>): States
 export function next<E>(states: States<E>, step: Step, r: Resolver<E>): States<E> {
   const out: States<E> = new Map(states);
   const els = elementsOf(step, r);
-  for (const el of els) out.set(el, apply(step, get(states, el)));
+  for (const el of els) {
+    const from = get(states, el);
+    const path = step.type === 'path' ? r.pathDelta?.(step, el, from) : undefined;
+    out.set(el, apply(step, from, path));
+  }
   if (step.type === 'highlight' && step.style === 'dim-others') {
     const keep = new Set(els);
     for (const el of els) {

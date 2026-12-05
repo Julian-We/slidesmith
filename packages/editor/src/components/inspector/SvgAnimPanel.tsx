@@ -8,17 +8,22 @@ import {
   HIGHLIGHT_STYLES,
   animStepLabel,
   isInlineSvg,
-  isValidColor,
   listAnimSteps,
+  LOOP_EFFECTS,
+  DEFAULT_LOOP_PERIOD_MS,
+  DEFAULT_LOOP_STRENGTH,
+  motionPaths,
+  type LoopEffect,
   readAnim,
   runsOf,
   type AnimItem,
   type AnimStep,
   type AnimTrigger,
   type AnimType,
+  type LayerState,
 } from '@slidesmith/deck-core';
 import type { DeckSession } from '../../session/DeckSession';
-import { CheckField, Group, NumberField, SelectField } from './fields';
+import { CheckField, ColorField, Group, NumberField, SelectField } from './fields';
 import { flatLayers } from './SvgLayerTree';
 
 /** Preview and plugin actions the panel needs from the editor. */
@@ -30,6 +35,19 @@ export interface AnimActions {
   previewRun: (runId: string) => void;
   /** Drag the target of this move step on the canvas (null ends it). */
   editMove: (stepId: string | null) => void;
+  /** Draw a path with the pen in an inline SVG; `done` gets its data (null: cancelled). */
+  drawPath: (svg: Element, done: (d: string | null) => void) => boolean;
+  /** Edit the points of a drawn path on the canvas (null ends it). */
+  editPath: (path: Element | null) => void;
+  /** Show a motion path dashed on the canvas (null hides it). */
+  highlightPath: (path: Element | null) => void;
+  /** Drag an SVG group on the canvas; `commit` gets the distance in root units. null ends it. */
+  dragLayer: (el: Element | null, commit?: (dx: number, dy: number) => void) => void;
+  /** The `transform` value that shows a layer state on a group (measured in the preview). */
+  layerTransform: (el: Element, layer: LayerState) => string | null;
+  strokedShapes: (el: Element) => number[] | null;
+  /** Insert a copy of the slide showing the end state of its animations. */
+  duplicateWithEndState: (section: Element) => void;
   playing: boolean;
 }
 
@@ -54,6 +72,8 @@ const TYPE_LABELS: Record<AnimType, string> = {
   rotate: 'Rotate',
   color: 'Colour',
   opacity: 'Opacity',
+  path: 'Follow path',
+  loop: 'Loop',
 };
 const TRIGGER_LABELS: Record<AnimTrigger, string> = {
   click: 'On click',
@@ -61,6 +81,22 @@ const TRIGGER_LABELS: Record<AnimTrigger, string> = {
   'after-previous': 'After previous',
   entry: 'On slide entry',
 };
+const LOOP_LABELS: Record<LoopEffect, string> = {
+  pulse: 'Pulse',
+  wiggle: 'Wiggle',
+  blink: 'Blink',
+  float: 'Float',
+  spin: 'Spin',
+};
+/** Strength field label and the factor between the stored value and the field. */
+const STRENGTH: Record<LoopEffect, { label: string; k: number }> = {
+  pulse: { label: 'Size +%', k: 100 },
+  wiggle: { label: 'Angle ±°', k: 1 },
+  blink: { label: 'Fade %', k: 100 },
+  float: { label: 'Height', k: 1 },
+  spin: { label: 'Turns', k: 1 },
+};
+
 const TRIGGER_ICONS: Record<AnimTrigger, string> = {
   click: '🖱',
   'with-previous': '⇉',
@@ -69,10 +105,23 @@ const TRIGGER_ICONS: Record<AnimTrigger, string> = {
 };
 
 /** Defaults when a step gets a new type (keeps the shared fields). */
-function withType(step: AnimStep, type: AnimType): AnimStep {
-  const { effect: _e, style: _s, color: _c, by: _b, to: _t, fill: _f, stroke: _k, ...rest } = step;
-  void [_e, _s, _c, _b, _t, _f, _k];
-  const next: AnimStep = { ...rest, type };
+function withType(step: AnimStep, type: AnimType, path?: string): AnimStep {
+  const keep = (({ id, target, trigger, each, stagger, duration, delay, easing }) => ({
+    id,
+    target,
+    trigger,
+    each,
+    stagger,
+    duration,
+    delay,
+    easing,
+  }))(step);
+  const next: AnimStep = { ...keep, type };
+  for (const key of Object.keys(next) as (keyof AnimStep)[]) {
+    if (next[key] === undefined) delete next[key];
+  }
+  if (type === 'path' && path) next.path = path;
+  if (type === 'loop') next.loop = 'pulse';
   if (type === 'move') next.by = [100, 0];
   if (type === 'scale') next.to = 1.5;
   if (type === 'rotate') next.to = 45;
@@ -90,50 +139,6 @@ function runIdOf(steps: AnimStep[], id: string): string | null {
   return runsOf(steps).find((r) => r.steps.some((s) => s.id === id))?.steps[0]?.id ?? null;
 }
 
-/** Colour text input; re-mounted with `key` when the value changes from outside. */
-function ColorText(props: {
-  label: string;
-  value: string;
-  onChange: (v: string | undefined) => void;
-}) {
-  const [text, setText] = useState(props.value);
-  return (
-    <input
-      aria-label={props.label}
-      value={text}
-      placeholder="unchanged"
-      onChange={(e) => setText(e.target.value)}
-      onBlur={() => {
-        const v = text.trim();
-        if (!v) props.onChange(undefined);
-        else if (isValidColor(v)) props.onChange(v);
-        else setText(props.value);
-      }}
-      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-    />
-  );
-}
-
-function ColorField(props: {
-  label: string;
-  value: string;
-  onChange: (v: string | undefined) => void;
-}) {
-  const hex = /^#[0-9a-f]{6}$/i.test(props.value) ? props.value : '#000000';
-  return (
-    <label className="field color-field">
-      <span>{props.label}</span>
-      <input
-        type="color"
-        aria-label={`${props.label} colour`}
-        value={hex}
-        onChange={(e) => props.onChange(e.target.value)}
-      />
-      <ColorText key={props.value} {...props} />
-    </label>
-  );
-}
-
 function StepEditor(props: {
   item: AnimItem;
   section: Element;
@@ -143,9 +148,21 @@ function StepEditor(props: {
   actions: AnimActions;
   editingMove: boolean;
   onEditMove: (on: boolean) => void;
+  /** Start the pen; the drawn path becomes the step's path (with these other changes). */
+  onDrawPath: (next: AnimStep) => void;
+  drawing: boolean;
+  editingPoints: boolean;
+  onEditPoints: (on: boolean) => void;
 }) {
   const { item, onChange, targets } = props;
   const step = item.step;
+  const targetSvg =
+    Array.from(props.section.querySelectorAll('[id]'))
+      .find((el) => el.id === step.target)
+      ?.closest('svg') ?? null;
+  const paths = targetSvg ? motionPaths(targetSvg) : [];
+  const currentPath = paths.find((p) => p.id === step.path);
+  const loop = step.loop ?? 'pulse';
   const k = (field: string) => `anim:${step.id}:${field}`;
   const set = (patch: Partial<AnimStep>, mergeKey?: string) => {
     const next = { ...step, ...patch } as AnimStep;
@@ -172,8 +189,18 @@ function StepEditor(props: {
         label="Effect"
         value={step.type}
         options={ANIM_TYPES.map((t) => ({ value: t, label: TYPE_LABELS[t] }))}
-        onChange={(v) => onChange(withType(step, v))}
+        onChange={(v) => {
+          if (v !== 'path') onChange(withType(step, v));
+          else if (paths[0]) onChange(withType(step, v, paths[0].id));
+          else props.onDrawPath(withType(step, v));
+        }}
       />
+      {props.drawing && (
+        <p className="muted small" role="status">
+          Click to add points, drag for curves (Shift: 45°). Esc, Enter or double-click finishes and
+          keeps the path; Backspace removes the last point.
+        </p>
+      )}
       <SelectField
         label="Start"
         value={step.trigger}
@@ -263,6 +290,97 @@ function StepEditor(props: {
           onCommit={(v) => set({ to: Math.max(0, Math.min(1, v)) })}
         />
       )}
+      {step.type === 'path' && (
+        <>
+          <SelectField
+            label="Path"
+            value={step.path ?? ''}
+            options={[
+              ...(currentPath ? [] : [{ value: step.path ?? '', label: `${step.path} (missing)` }]),
+              ...paths.map((p) => ({ value: p.id, label: p.label })),
+            ]}
+            onChange={(v) => set({ path: v })}
+          />
+          <div className="button-row">
+            <button
+              type="button"
+              className="small"
+              disabled={props.drawing || !targetSvg}
+              onClick={() => props.onDrawPath(step)}
+            >
+              ✎ Draw new path
+            </button>
+            {currentPath?.drawn && (
+              <button
+                type="button"
+                className="small"
+                aria-pressed={props.editingPoints}
+                disabled={props.drawing}
+                onClick={() => props.onEditPoints(!props.editingPoints)}
+              >
+                {props.editingPoints ? 'Done editing points' : 'Edit points…'}
+              </button>
+            )}
+          </div>
+          {props.editingPoints && (
+            <p className="muted small">
+              Drag points and handles (Alt: move one handle alone). Double-click a point to switch
+              between corner and smooth.
+            </p>
+          )}
+          <CheckField
+            label="Snap onto path"
+            title="Put the element's centre on the path (otherwise it follows the path's shape from where it is)"
+            checked={!!step.snap}
+            onChange={(on) => set({ snap: on || undefined })}
+          />
+          <CheckField
+            label="Turn with path"
+            title="Rotate the element along the path's direction"
+            checked={!!step.orient}
+            onChange={(on) => set({ orient: on || undefined })}
+          />
+        </>
+      )}
+      {step.type === 'loop' && (
+        <>
+          <SelectField
+            label="Loop"
+            value={loop}
+            options={LOOP_EFFECTS.map((e) => ({ value: e, label: LOOP_LABELS[e] }))}
+            onChange={(v) => set({ loop: v, strength: undefined })}
+          />
+          <div className="num-row">
+            <NumberField
+              key={`p${step.period}`}
+              label="Cycle ms"
+              value={step.period ?? DEFAULT_LOOP_PERIOD_MS}
+              onCommit={(v) => {
+                const p = Math.max(50, Math.min(60000, Math.round(v)));
+                set({ period: p === DEFAULT_LOOP_PERIOD_MS ? undefined : p });
+              }}
+            />
+            <NumberField
+              key={`k${step.strength}${loop}`}
+              label={STRENGTH[loop].label}
+              value={(step.strength ?? DEFAULT_LOOP_STRENGTH[loop]) * STRENGTH[loop].k}
+              onCommit={(v) => {
+                const s = Math.max(-1e4, Math.min(1e4, v / STRENGTH[loop].k));
+                set({ strength: s === DEFAULT_LOOP_STRENGTH[loop] ? undefined : s });
+              }}
+            />
+          </div>
+          <NumberField
+            key={`n${step.repeat}`}
+            label="Repeat (0 = until the slide is left)"
+            value={step.repeat ?? 0}
+            onCommit={(v) => {
+              const n = Math.max(0, Math.min(1000, Math.round(v)));
+              set({ repeat: n || undefined });
+            }}
+          />
+        </>
+      )}
       {step.type === 'color' && (
         <>
           <ColorField
@@ -278,12 +396,14 @@ function StepEditor(props: {
         </>
       )}
       <div className="num-row">
-        <NumberField
-          key={`d${step.duration}`}
-          label="Duration ms"
-          value={step.duration ?? DEFAULT_DURATION_MS}
-          onCommit={(v) => set({ duration: ms(v) === DEFAULT_DURATION_MS ? undefined : ms(v) })}
-        />
+        {step.type !== 'loop' && (
+          <NumberField
+            key={`d${step.duration}`}
+            label="Duration ms"
+            value={step.duration ?? DEFAULT_DURATION_MS}
+            onCommit={(v) => set({ duration: ms(v) === DEFAULT_DURATION_MS ? undefined : ms(v) })}
+          />
+        )}
         <NumberField
           key={`w${step.delay}`}
           label="Delay ms"
@@ -291,17 +411,19 @@ function StepEditor(props: {
           onCommit={(v) => set({ delay: ms(v) || undefined })}
         />
       </div>
-      <SelectField
-        label="Easing"
-        value={step.easing ?? 'ease-in-out'}
-        options={[
-          ...(step.easing && !(EASINGS as readonly string[]).includes(step.easing)
-            ? [{ value: step.easing, label: step.easing }]
-            : []),
-          ...EASINGS.map((e) => ({ value: e, label: e })),
-        ]}
-        onChange={(v) => set({ easing: v === 'ease-in-out' ? undefined : v })}
-      />
+      {step.type !== 'loop' && (
+        <SelectField
+          label="Easing"
+          value={step.easing ?? 'ease-in-out'}
+          options={[
+            ...(step.easing && !(EASINGS as readonly string[]).includes(step.easing)
+              ? [{ value: step.easing, label: step.easing }]
+              : []),
+            ...EASINGS.map((e) => ({ value: e, label: e })),
+          ]}
+          onChange={(v) => set({ easing: v === 'ease-in-out' ? undefined : v })}
+        />
+      )}
       {props.hasChildren && (
         <>
           <CheckField
@@ -332,6 +454,8 @@ export function SvgAnimPanel(props: Props) {
   const { session, section, svg, layer, readOnly, actions } = props;
   const [open, setOpen] = useState<string | null>(null);
   const [moveStep, setMoveStep] = useState<string | null>(null);
+  const [pointsStep, setPointsStep] = useState<string | null>(null);
+  const [drawing, setDrawing] = useState(false);
   const items = listAnimSteps(section);
   const { data, error } = readAnim(section);
   const openItem = items.find((it) => it.step.id === open) ?? null;
@@ -346,6 +470,46 @@ export function SvgAnimPanel(props: Props) {
     actions.editMove(editingMove ? moveStep : null);
   }, [editingMove, moveStep, props.revision, actions]);
   useEffect(() => () => actions.editMove(null), [actions]);
+
+  // The open path step's path: shown dashed, or with editable points.
+  const pathEl =
+    openItem?.step.type === 'path' && openItem.step.path
+      ? (Array.from(section.querySelectorAll('[id]')).find((el) => el.id === openItem.step.path) ??
+        null)
+      : null;
+  const editingPoints =
+    !actions.playing &&
+    !drawing &&
+    !!pathEl?.hasAttribute('data-ss-motion-path') &&
+    pointsStep === openItem?.step.id;
+  useEffect(() => {
+    actions.highlightPath(drawing || editingPoints ? null : pathEl);
+    actions.editPath(editingPoints ? pathEl : null);
+  }, [pathEl, editingPoints, drawing, props.revision, actions]);
+  useEffect(
+    () => () => {
+      actions.highlightPath(null);
+      actions.editPath(null);
+    },
+    [actions],
+  );
+
+  /** Draw a path with the pen; it becomes the path of step `next` (one undo step). */
+  const drawPathFor = (next: AnimStep) => {
+    const svg = Array.from(section.querySelectorAll('[id]'))
+      .find((el) => el.id === next.target)
+      ?.closest('svg');
+    if (!svg) return;
+    actions.withSvgAnim(() => {
+      const started = actions.drawPath(svg, (d) => {
+        setDrawing(false);
+        if (!d) return;
+        const id = session.addMotionPath(section, svg, d, next.id, next);
+        setOpen(id);
+      });
+      setDrawing(started);
+    });
+  };
 
   const svgs = Array.from(section.querySelectorAll('svg')).filter(
     (s) => isInlineSvg(s) && s.closest('section') === section,
@@ -473,12 +637,17 @@ export function SvgAnimPanel(props: Props) {
                     actions={actions}
                     editingMove={editingMove}
                     onEditMove={(on) => setMoveStep(on ? step.id : null)}
+                    onDrawPath={drawPathFor}
+                    drawing={drawing}
+                    editingPoints={editingPoints}
+                    onEditPoints={(on) => setPointsStep(on ? step.id : null)}
                     onChange={(next, mergeKey) => {
                       const run = () => {
                         const id = session.updateAnimStep(section, step.id, next, mergeKey);
                         if (id !== step.id) {
                           setOpen(id);
                           if (moveStep === step.id) setMoveStep(id);
+                          if (pointsStep === step.id) setPointsStep(id);
                         }
                       };
                       // Runtime steps need the plugin; plain click fades stay native.
@@ -498,6 +667,17 @@ export function SvgAnimPanel(props: Props) {
             ? 'Choose a layer and add an animation. Click steps join the build order below.'
             : 'Select an SVG on the slide to animate its groups.'}
         </p>
+      )}
+      {items.length > 0 && !readOnly && !error && (
+        <button
+          type="button"
+          className="small"
+          title="Add a copy of this slide after it that shows how the animations end, without steps, with Auto-animate on (SVG groups morph to their next state there)"
+          disabled={actions.playing}
+          onClick={() => actions.duplicateWithEndState(section)}
+        >
+          Duplicate with end state
+        </button>
       )}
     </Group>
   );

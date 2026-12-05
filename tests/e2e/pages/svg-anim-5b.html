@@ -1,0 +1,164 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>svg-anim 5b: paths, loops, morphs</title>
+    <link rel="stylesheet" href="/node_modules/reveal.js/dist/reveal.css" />
+    <link rel="stylesheet" href="/node_modules/reveal.js/dist/theme/white.css" />
+  </head>
+  <body>
+    <div class="reveal">
+      <div class="slides">
+        <section><h2>Intro</h2></section>
+        <section id="paths" data-auto-animate>
+          <svg
+            data-ss-svg="svg1"
+            viewBox="0 0 1000 500"
+            style="position: absolute; left: 0px; top: 0px; width: 1600px; height: 800px"
+          >
+            <g transform="matrix(1,0,0,1,-100,-50)">
+              <g id="svg1-dot"><circle cx="200" cy="150" r="20" fill="black" /></g>
+            </g>
+            <g id="svg1-box"><rect x="680" y="80" width="40" height="40" fill="rgb(0,0,200)" /></g>
+            <g id="svg1-arrow"><rect x="570" y="390" width="60" height="20" fill="green" /></g>
+            <path
+              id="svg1-route"
+              d="M 100 300 L 400 300"
+              fill="none"
+              stroke="none"
+              visibility="hidden"
+              data-ss-motion-path=""
+            />
+            <path
+              id="svg1-bend"
+              d="M 600 400 L 800 400 L 800 200"
+              fill="none"
+              stroke="none"
+              visibility="hidden"
+              data-ss-motion-path=""
+            />
+          </svg>
+          <span class="fragment" data-svg-step="a1" data-fragment-index="0" hidden></span>
+          <span class="fragment" data-svg-step="a2" data-fragment-index="1" hidden></span>
+          <span class="fragment" data-svg-step="a4" data-fragment-index="2" hidden></span>
+          <script type="application/json" class="ss-anim">
+            {
+              "version": 1,
+              "steps": [
+                {
+                  "id": "a1",
+                  "target": "svg1-dot",
+                  "trigger": "click",
+                  "type": "path",
+                  "path": "svg1-route",
+                  "duration": 300
+                },
+                {
+                  "id": "a2",
+                  "target": "svg1-box",
+                  "trigger": "click",
+                  "type": "path",
+                  "path": "svg1-route",
+                  "snap": true,
+                  "duration": 300
+                },
+                {
+                  "id": "a3",
+                  "target": "svg1-arrow",
+                  "trigger": "with-previous",
+                  "type": "path",
+                  "path": "svg1-bend",
+                  "orient": true,
+                  "duration": 300
+                },
+                {
+                  "id": "a4",
+                  "target": "svg1-box",
+                  "trigger": "click",
+                  "type": "loop",
+                  "loop": "pulse",
+                  "strength": 0.5,
+                  "period": 400
+                }
+              ]
+            }
+          </script>
+        </section>
+        <section id="next" data-auto-animate data-auto-animate-duration="0.6">
+          <svg
+            data-ss-svg="svg1"
+            viewBox="0 0 1000 500"
+            style="position: absolute; left: 0px; top: 0px; width: 1600px; height: 800px"
+          >
+            <g transform="matrix(1,0,0,1,-100,-50)">
+              <g
+                id="svg1-dot"
+                transform="matrix(1,0,0,1,100,0)"
+                data-ss-orig-transform=""
+                data-ss-state='{"dx":100,"dy":0,"scale":1,"rotate":0,"opacity":1,"fill":null}'
+              >
+                <circle cx="200" cy="150" r="20" fill="black" />
+              </g>
+            </g>
+            <g id="svg1-box"><rect x="680" y="80" width="40" height="40" fill="rgb(0,0,200)" /></g>
+            <g id="svg1-arrow"><rect x="570" y="390" width="60" height="20" fill="green" /></g>
+          </svg>
+        </section>
+        <section id="cells">
+          <svg
+            data-ss-svg="svg2"
+            viewBox="0 0 1000 500"
+            style="position: absolute; left: 0px; top: 0px; width: 1600px; height: 800px"
+          >
+            <g id="svg2-cells">
+              <circle id="svg2-cells--1" cx="100" cy="250" r="10" fill="teal" />
+              <circle id="svg2-cells--2" cx="160" cy="250" r="10" fill="teal" />
+            </g>
+            <path id="svg2-shift" d="M 0 0 L 500 0" fill="none" visibility="hidden" />
+          </svg>
+          <span class="fragment" data-svg-step="c1" data-fragment-index="0" hidden></span>
+          <script type="application/json" class="ss-anim">
+            {
+              "version": 1,
+              "steps": [
+                {
+                  "id": "c1",
+                  "target": "svg2-cells",
+                  "trigger": "click",
+                  "type": "path",
+                  "path": "svg2-shift",
+                  "each": true,
+                  "stagger": 50,
+                  "duration": 200
+                },
+                {
+                  "id": "c2",
+                  "target": "svg2-cells",
+                  "trigger": "after-previous",
+                  "type": "loop",
+                  "loop": "spin",
+                  "period": 800
+                }
+              ]
+            }
+          </script>
+        </section>
+      </div>
+    </div>
+    <script src="/node_modules/reveal.js/dist/reveal.js"></script>
+    <script src="/packages/svg-anim/dist/svg-anim.js"></script>
+    <script>
+      Reveal.initialize({
+        width: 1920,
+        height: 1080,
+        center: false,
+        transition: 'none',
+        hash: false,
+        controls: false,
+        progress: false,
+        scrollActivationWidth: null,
+        plugins: [SlidesmithSvgAnim],
+      });
+    </script>
+  </body>
+</html>

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { INITIAL, runTimings, runs, sequence, type Resolver, type Step } from '../src/state';
+import {
+  INITIAL,
+  NO_LAYER,
+  compose,
+  runTimings,
+  runs,
+  sequence,
+  toLayer,
+  type Resolver,
+  type Step,
+} from '../src/state';
 
 // Elements are plain strings: a group "cells" with children c1, c2 and a sibling "gut".
 const tree: Record<string, string[]> = { root: ['cells', 'gut'], cells: ['c1', 'c2'] };
@@ -71,5 +81,34 @@ describe('state sequence', () => {
     expect(t.map((x) => x.start)).toEqual([0, 100, 300, 650]);
     expect(t[3]!.duration).toBe(600);
     expect(t[0]!.easing).toBe('ease-in-out');
+  });
+});
+
+describe('Phase 5b states', () => {
+  it('path steps add the resolver change from the current state; loops change nothing', () => {
+    const withPath: Resolver<string> = {
+      ...r,
+      pathDelta: (_s, _el, from) => ({ dx: 100 - from.dx, dy: 0, rotate: 90 }),
+    };
+    const seq = sequence(
+      [
+        step({ id: 'a1', type: 'move', by: [30, 0] }),
+        step({ id: 'a2', type: 'path', path: 'p', snap: true }),
+        step({ id: 'a3', type: 'loop', loop: 'pulse' }),
+      ],
+      withPath,
+    );
+    expect(seq[2]!.get('cells')).toMatchObject({ dx: 100, dy: 0, rotate: 90 });
+    expect(seq[3]).toEqual(seq[2]);
+  });
+
+  it('compose puts step states on a layer state; toLayer bakes one back', () => {
+    const layer = { ...NO_LAYER, dx: 5, scale: 2, opacity: 0.5, fill: 'red', stroke: 'navy' };
+    const s = compose(layer, { ...INITIAL, dx: 1, scale: 1.5, opacity: 0.5 });
+    expect(s).toMatchObject({ dx: 6, scale: 3, opacity: 0.25, fill: 'red', stroke: 'navy' });
+    expect(compose(layer, { ...INITIAL, fill: 'blue' }).fill).toBe('blue');
+    expect(compose(layer, { ...INITIAL, stroke: 'lime' }).stroke).toBe('lime');
+    expect(toLayer(s).stroke).toBe('navy');
+    expect(toLayer({ ...s, pop: 0.5, dim: true })).toMatchObject({ scale: 1.5, opacity: 0.0625 });
   });
 });

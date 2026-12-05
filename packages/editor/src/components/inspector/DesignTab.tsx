@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { AlignEdge } from '@slidesmith/deck-core';
 import type { SelectionCommands, SelectionInfo } from '../../preview/SelectionController';
 import { Group, NumberField, TextField } from './fields';
@@ -5,6 +6,8 @@ import { Group, NumberField, TextField } from './fields';
 interface Props {
   info: SelectionInfo;
   selection: SelectionCommands;
+  /** Per-slide state of the selected SVG's groups (when an inline SVG is selected). */
+  svgLayer?: ReactNode;
 }
 
 const ALIGN: { edge: AlignEdge; label: string; title: string }[] = [
@@ -27,7 +30,7 @@ const ARRANGE = [
 ] as const;
 
 /** Position, size, rotation, alignment, stacking and alt text of the selection. */
-export function DesignTab({ info, selection }: Props) {
+export function DesignTab({ info, selection, svgLayer }: Props) {
   if (!info.count) {
     return (
       <p className="muted small inspector-hint">
@@ -152,6 +155,7 @@ export function DesignTab({ info, selection }: Props) {
         </Group>
       )}
       {s?.hasText && <p className="muted small">Double-click or Enter to edit the text.</p>}
+      {svgLayer}
     </>
   );
 }

@@ -7,6 +7,11 @@
  */
 import {
   addAnimStep as addAnimStepOp,
+  addMotionPath as addMotionPathOp,
+  applyEndState,
+  pruneMotionPaths,
+  writeLayerState,
+  type LayerState,
   chooseSvgPrefix,
   importSvg,
   isOutsideDeckUrl,
@@ -34,6 +39,7 @@ import {
   type RevealOptionName,
   type RevealOptionValue,
   setAutoAnimateFromPrevious,
+  pairAutoAnimateElements,
   setFragmentEffect,
   setFragmentOrder as setFragmentOrderOp,
   setListOneByOne,
@@ -219,7 +225,16 @@ export class DeckSession {
   }
 
   private emit(change: SessionChange) {
-    for (const l of this.changeListeners) l(change);
+    // A failing listener (e.g. the preview) must not stop the others or the autosave after emit.
+    for (const l of this.changeListeners) {
+      try {
+        l(change);
+      } catch (err) {
+        setTimeout(() => {
+          throw err;
+        });
+      }
+    }
   }
 
   /** Recompute derived state after the deck DOM changed. */
@@ -446,6 +461,7 @@ export class DeckSession {
         el.remove();
       }
       pruneAnimSteps(section);
+      pruneMotionPaths(section);
     });
   }
 
@@ -610,6 +626,7 @@ export class DeckSession {
       'Change animation',
       () => {
         out = updateAnimStepOp(section, id, next);
+        pruneMotionPaths(section);
       },
       { mergeKey },
     );
@@ -617,7 +634,84 @@ export class DeckSession {
   }
 
   removeAnimStep(section: Element, id: string): boolean {
-    return this.editSlide(section, 'Delete animation', () => removeAnimStepOp(section, id));
+    return this.editSlide(section, 'Delete animation', () => {
+      removeAnimStepOp(section, id);
+      pruneMotionPaths(section);
+    });
+  }
+
+  /**
+   * Add a path drawn with the pen to `svg` and make step `id` follow it (`next` = the step with
+   * any other changes), as one undo step. Returns the step's id.
+   */
+  addMotionPath(section: Element, svg: Element, d: string, id: string, next: AnimStep): string {
+    let out = id;
+    this.editSlide(section, 'Draw motion path', () => {
+      const path = addMotionPathOp(svg, d);
+      out = updateAnimStepOp(section, id, { ...next, type: 'path', path });
+      pruneMotionPaths(section);
+    });
+    return out;
+  }
+
+  /** New points for a drawn motion path. */
+  setMotionPathD(path: Element, d: string): boolean {
+    const section = path.closest('section');
+    if (!section || path.getAttribute('d') === d) return false;
+    return this.editSlide(section, 'Edit motion path', () => path.setAttribute('d', d));
+  }
+
+  /**
+   * Per-slide state of an SVG group (cross-slide morphs). `transform` = the matrix that shows it
+   * (measured in the preview).
+   */
+  /**
+   * Per-slide layer state of an SVG group. `measured` comes from the preview: the matrix that
+   * shows it and the indices of the group's shapes that have a stroke (see `layerShapes`).
+   */
+  setLayerState(
+    el: Element,
+    layer: LayerState,
+    measured: { transform: string; stroked?: number[] },
+    mergeKey?: string,
+  ): boolean {
+    const section = el.closest('section');
+    if (!section) return false;
+    return this.editSlide(
+      section,
+      'Change layer',
+      () => writeLayerState(el, layer, measured.transform, measured.stroked),
+      { mergeKey },
+    );
+  }
+
+  /**
+   * Insert a copy of the slide after it that shows the end state of its SVG animations (layer
+   * states by id, with their measured transforms), without steps, auto-animating from the
+   * original (one undo step).
+   */
+  duplicateWithEndState(
+    path: number[],
+    layers: Record<string, LayerState>,
+    transforms: Record<string, string>,
+    stroked: Record<string, number[]> = {},
+  ): boolean {
+    return this.editStructure('Duplicate with end state', (doc) => {
+      const next = duplicateSlideOp(doc, path);
+      const copy = getSlideAt(doc, next);
+      if (!copy) return null;
+      applyEndState(
+        copy,
+        new Map(Object.entries(layers)),
+        new Map(Object.entries(transforms)),
+        new Map(Object.entries(stroked)),
+      );
+      setAutoAnimateFromPrevious(copy, true);
+      // Already on when the original auto-animates: pair the SVG copies anyway.
+      const original = getSlideAt(doc, path);
+      if (original) pairAutoAnimateElements(original, copy);
+      return next;
+    });
   }
 
   moveAnimStep(section: Element, id: string, delta: -1 | 1): boolean {

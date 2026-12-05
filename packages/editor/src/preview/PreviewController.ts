@@ -15,6 +15,7 @@
  */
 import {
   cleanEditedHtml,
+  layerShapes,
   closestSlide,
   CUSTOM_CSS_PATH,
   IMAGE_PLACEHOLDER_ATTR,
@@ -34,6 +35,9 @@ import {
   fragmentSteps,
   readAnim,
   runsOf,
+  isAutoAnimateFromPrevious,
+  listSlides,
+  type LayerState,
 } from '@slidesmith/deck-core';
 import type Moveable from 'moveable';
 import type { DeckSession, SessionChange } from '../session/DeckSession';
@@ -42,6 +46,7 @@ import { PLACEHOLDER_CSS } from './thumbnail';
 import { BADGE_CSS, FUTURE_ATTR, StepBadges } from './badges';
 import { hasRenderedMath, renderMath, renderRich } from './rich';
 import { SelectionController, type PreviewHost, type SelectionInfo } from './SelectionController';
+import { dragOffset, editPathPoints, startPen, type CanvasTool } from './svg-tools';
 
 export const COMMIT_DELAY_MS = 1000;
 const READY_TIMEOUT_MS = 10_000;
@@ -76,6 +81,13 @@ interface SvgAnimEditorApi {
   show(section: Element, lastRunId: string | null | undefined): void;
   play(section: Element, runId: string): Promise<void>;
   reset(section: Element): void;
+  endLayers?(section: Element): Record<string, LayerState>;
+  layerTransform?(el: Element, layer: LayerState): string;
+  playMorph?(
+    previous: Element,
+    section: Element,
+    timing?: { duration: number; delay: number; easing: string },
+  ): Promise<void>;
 }
 
 type PreviewWindow = Window & {
@@ -106,7 +118,7 @@ const shim = (token: number) => `(function () {
   window.__slidesmithReady = new Promise(function (resolve) { resolveReady = resolve; });
   R.initialize = function (config) {
     var options = Object.assign({}, config || {}, {
-      hash: false, history: false, fragments: false, transition: 'none',
+      hash: false, history: false, fragments: false, transition: 'none', autoAnimate: false,
       backgroundTransition: 'none', autoSlide: 0, touch: false, help: false, overview: false,
       svgAnim: Object.assign({}, (config && config.svgAnim) || {}, { manual: true })
     });
@@ -143,6 +155,8 @@ html.${PLAYING_CLASS} .reveal .slides section .fragment { transition: opacity 0.
 html.${PLAYING_CLASS} .moveable-control-box { display: none !important; }
 svg[data-ss-svg] [data-ss-layer-hl] { outline: 3px solid rgba(124, 58, 237, 0.9); outline-offset: 2px; }
 svg[data-ss-svg] [data-ss-move-target] { cursor: move; outline: 3px dashed rgba(124, 58, 237, 0.9); outline-offset: 2px; }
+svg[data-ss-svg] [data-ss-path-hl] { visibility: visible !important; fill: none !important; stroke: #1e88e5 !important; stroke-width: 2px !important; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+html[data-ss-pen], html[data-ss-pen] * { cursor: crosshair !important; }
 .moveable-control-box .moveable-rotation-control,
 .moveable-control-box.moveable-view-rotation-dragging,
 .moveable-control-box.moveable-view-rotation-dragging * { cursor: ${ROTATE_CURSOR} !important; }
@@ -185,6 +199,8 @@ export class PreviewController implements PreviewHost {
   private playing: Element | null = null;
   /** Dragging the target of a move step on the canvas (ends with `editMoveStep(null)`). */
   private moveEdit: { stepId: string; end: () => void } | null = null;
+  /** Pen, point editing or layer drag on the canvas (one at a time). */
+  private canvasTool: (CanvasTool & { kind: 'pen' | 'points' | 'layer' }) | null = null;
   /** The SVG state shown comes from a build-order step preview. */
   private stepPreview = false;
   /** Play slide started (true) or ended (false). */
@@ -936,6 +952,7 @@ export class PreviewController implements PreviewHost {
     this.stopPlaying();
     this.moveEdit?.end();
     this.moveEdit = null;
+    this.endCanvasTool();
     this.stepPreview = false;
     this.stopEditing();
     this.selection.select([]);
@@ -949,7 +966,18 @@ export class PreviewController implements PreviewHost {
     const runs = api?.runs(preview) ?? [];
     this.badges.showStep(section, 0);
     api?.show(preview, null);
-    await sleep(500);
+    const prev = isAutoAnimateFromPrevious(section) ? this.previousLeaf(section) : null;
+    const prevPreview = prev && this.previewOf(prev);
+    if (prevPreview && api?.playMorph) {
+      // Groups morph from the previous slide's end state (as in the presentation).
+      const secs = Number.parseFloat(section.getAttribute('data-auto-animate-duration') ?? '1');
+      await api.playMorph(prevPreview, preview, {
+        duration: (Number.isFinite(secs) ? secs : 1) * 1000,
+        delay: 500,
+        easing: section.getAttribute('data-auto-animate-easing') ?? 'ease',
+      });
+      if (!live()) return;
+    } else await sleep(500);
     if (runs[0]?.trigger === 'entry' && live()) await api?.play(preview, runs[0].id);
     for (const [i, step] of fragmentSteps(section).entries()) {
       await sleep(700);
@@ -991,6 +1019,7 @@ export class PreviewController implements PreviewHost {
     if (!stepId && !this.moveEdit) return;
     this.moveEdit?.end();
     this.moveEdit = null;
+    if (stepId) this.endCanvasTool();
     const section = this.currentDeckSlide();
     const preview = section && this.previewOf(section);
     const api = this.svgAnim();
@@ -1011,67 +1040,119 @@ export class PreviewController implements PreviewHost {
         ? runs[0]?.id
         : runsOf(data.steps).find((r) => r.steps.some((s) => s.id === stepId))?.steps[0]?.id;
     api.show(preview, run ?? null);
-    target.setAttribute('data-ss-move-target', '');
-    const t = target as SVGGraphicsElement;
-
-    /** Client px → root SVG units, and root units → the target's parent units. */
-    const mapping = () => {
-      const s = svg as SVGSVGElement;
-      const rect = s.getBoundingClientRect();
-      const vb = s.viewBox.baseVal;
-      const k =
-        vb && vb.width > 0 && vb.height > 0
-          ? Math.min(rect.width / vb.width, rect.height / vb.height)
-          : 1;
-      const probe = s.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'g');
-      s.append(probe);
-      const rootCtm = (probe as SVGGElement).getCTM();
-      probe.remove();
-      const parentCtm = (t.parentElement as unknown as SVGGraphicsElement | null)?.getCTM?.();
-      // parent → root (linear part) = rootCtm⁻¹ · parentCtm; we need its inverse.
-      const toParent =
-        rootCtm && parentCtm ? parentCtm.inverse().multiply(rootCtm) : new DOMMatrix();
-      return { k, toParent };
-    };
-
-    const onDown = (e: MouseEvent) => {
-      if (e.button !== 0 || !target.contains(e.target as Node | null)) {
-        return;
-      }
-      e.stopPropagation();
-      e.preventDefault();
-      const { k, toParent } = mapping();
-      const start = { x: e.clientX, y: e.clientY };
-      let delta = { x: 0, y: 0 };
-      const onMove = (ev: MouseEvent) => {
-        delta = { x: (ev.clientX - start.x) / k, y: (ev.clientY - start.y) / k };
-        const px = toParent.a * delta.x + toParent.c * delta.y;
-        const py = toParent.b * delta.x + toParent.d * delta.y;
-        t.style.setProperty('translate', `${px}px ${py}px`);
-      };
-      const onUp = () => {
-        win.removeEventListener('mousemove', onMove, true);
-        win.removeEventListener('mouseup', onUp, true);
-        t.style.removeProperty('translate');
-        if (!t.getAttribute('style')) t.removeAttribute('style');
-        const dx = Math.round(delta.x);
-        const dy = Math.round(delta.y);
-        if (!dx && !dy) return;
-        const by = step.by ?? [0, 0];
-        this.session.updateAnimStep(section, stepId, { ...step, by: [by[0] + dx, by[1] + dy] });
-      };
-      win.addEventListener('mousemove', onMove, true);
-      win.addEventListener('mouseup', onUp, true);
-    };
-    win.addEventListener('mousedown', onDown, true);
+    const tool = dragOffset(target as SVGGraphicsElement, (dx, dy) => {
+      const by = step.by ?? [0, 0];
+      this.session.updateAnimStep(section, stepId, { ...step, by: [by[0] + dx, by[1] + dy] });
+    });
     this.moveEdit = {
       stepId,
       end: () => {
-        win.removeEventListener('mousedown', onDown, true);
-        target.removeAttribute('data-ss-move-target');
+        tool?.end();
         if (target.isConnected) api.show(preview, undefined);
       },
     };
+  }
+
+  // ---- canvas tools (pen, path points, layer drag) ----
+
+  /** End the canvas tool (only if it is of `kind`, when given). */
+  private endCanvasTool(kind?: 'pen' | 'points' | 'layer') {
+    const tool = this.canvasTool;
+    if (!tool || (kind && tool.kind !== kind)) return;
+    this.canvasTool = null;
+    tool.end();
+  }
+
+  /** Draw a motion path with the pen in an inline SVG (deck element); `done` gets its data. */
+  drawPath(svg: Element, done: (d: string | null) => void): boolean {
+    this.editMoveStep(null);
+    this.endCanvasTool();
+    const target = this.previewOf(svg) as unknown as SVGSVGElement | null;
+    const win = this.window();
+    if (!target || !win || this.playing) return false;
+    this.stopEditing();
+    const tool = {
+      kind: 'pen' as const,
+      ...startPen(target, [win, window], (d) => {
+        if (this.canvasTool === tool) this.canvasTool = null;
+        done(d);
+      }),
+    };
+    this.canvasTool = tool;
+    return true;
+  }
+
+  isDrawing(): boolean {
+    return this.canvasTool !== null;
+  }
+
+  /** Edit the points of a drawn path (deck element) on the canvas; null ends it. */
+  editPath(path: Element | null) {
+    if (!path) return this.endCanvasTool('points');
+    this.editMoveStep(null);
+    this.endCanvasTool();
+    const target = this.previewOf(path) as unknown as SVGPathElement | null;
+    const tool = target && editPathPoints(target, (d) => this.session.setMotionPathD(path, d));
+    if (tool && !this.playing) this.canvasTool = { kind: 'points', ...tool };
+    else tool?.end();
+  }
+
+  /**
+   * Drag an SVG group (deck element) on the canvas to change its per-slide offset; `commit` gets
+   * the distance in root units. null ends it.
+   */
+  dragLayer(el: Element | null, commit?: (dx: number, dy: number) => void) {
+    if (!el || !commit) return this.endCanvasTool('layer');
+    this.editMoveStep(null);
+    this.endCanvasTool();
+    const target = this.previewOf(el);
+    if (!target || this.playing) return;
+    const section = this.currentDeckSlide();
+    const preview = section && this.previewOf(section);
+    if (preview) this.svgAnim()?.show(preview, undefined);
+    const tool = dragOffset(target as unknown as SVGGraphicsElement, commit);
+    if (tool) this.canvasTool = { kind: 'layer', ...tool };
+  }
+
+  /** Show a motion path (deck element) dashed on the canvas; null hides it. */
+  highlightPath(el: Element | null) {
+    this.document()
+      ?.querySelectorAll('[data-ss-path-hl]')
+      .forEach((e) => e.removeAttribute('data-ss-path-hl'));
+    if (el) this.previewOf(el)?.setAttribute('data-ss-path-hl', '');
+  }
+
+  /** The `transform` value that shows `layer` on an SVG group (measured in the preview). */
+  layerTransform(el: Element, layer: LayerState): string | null {
+    const target = this.previewOf(el);
+    const api = this.svgAnim();
+    return target && api?.layerTransform ? api.layerTransform(target, layer) : null;
+  }
+
+  /** Indices (into `layerShapes`) of an SVG group's shapes that have a stroke, or null. */
+  strokedShapes(el: Element): number[] | null {
+    const target = this.previewOf(el);
+    const view = target?.ownerDocument.defaultView;
+    if (!target || !view) return null;
+    return layerShapes(target).flatMap((s, i) =>
+      view.getComputedStyle(s).stroke.trim() !== 'none' ? [i] : [],
+    );
+  }
+
+  /** Layer states (by id) at the end of a slide's steps, or null when not measurable. */
+  endLayers(section: Element): Record<string, LayerState> | null {
+    const preview = this.previewOf(section);
+    const api = this.svgAnim();
+    return preview && api?.endLayers ? api.endLayers(preview) : null;
+  }
+
+  /** The leaf slide before `section` (deck element). */
+  private previousLeaf(section: Element): Element | null {
+    const leaves: Element[] = listSlides(section.ownerDocument)
+      .filter((s) => !s.isStack)
+      .map((s) => s.element);
+    const i = leaves.indexOf(section);
+    return i > 0 ? leaves[i - 1]! : null;
   }
 
   /** Outline an SVG layer (deck element) in the preview; null clears it. */

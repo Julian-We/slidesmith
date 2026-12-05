@@ -120,13 +120,31 @@ SVG, choose a layer (Inspector → Animate, or click it in Layers → SVG groups
 animation**:
 
 - **Effects**: appear / disappear (fade or zoom), highlight (glow or dim the others), move, scale,
-  rotate, colour (fill/stroke), opacity. For a move, "Drag on canvas…" lets you drag the group to
-  its end position.
+  rotate, colour (fill/stroke), opacity, follow path, loop. For a move, "Drag on canvas…" lets you
+  drag the group to its end position.
+- **Follow path**: the group follows a path of the SVG or one you draw with **✎ Draw new path**
+  (click = corner point, drag = curve, Shift = 45°, Esc, Enter or double-click finishes and keeps
+  the path, Backspace removes the last point; Undo removes a finished path). By default the group follows the path's shape from where
+  it is (a cluster keeps its arrangement); **Snap onto path** puts its centre on the path, **Turn
+  with path** rotates it along. Drawn paths are stored hidden inside the SVG; **Edit points…**
+  lets you drag their points and handles (Alt: one handle alone; double-click a point: corner ↔
+  smooth).
+- **Loop**: pulse, wiggle, blink, float or spin, from its start until the slide is left (or a
+  number of cycles).
 - **Start**: on click (joins the build order, so it interleaves with text fragments and steps
   backwards in reverse), with / after the previous step, or on slide entry (with a delay).
 - **One by one**: animates the group's elements one after another (stagger in ms).
 
-▶ next to a step previews it; "▶ Play slide" plays the whole slide. The animations are stored in
+**Across slides**: select the SVG and a layer, then Inspector → Design → "SVG layer on this slide"
+sets the group's offset, scale, rotation, opacity, fill and stroke colour for this slide only (or
+"Drag on canvas…"; offsets are in the SVG's own units). The stroke colour only changes shapes that
+already have a stroke. When the next slide has the same SVG and Animate → Slide → "Auto-animate from previous
+slide" is on, the groups morph from one slide to the next (both directions). **Duplicate with end
+state** (slide ⋯ menu or Animate tab) adds a copy of the slide that shows how its animations end,
+without the steps, with auto-animate on — a good start for the next step of a figure.
+
+▶ next to a step previews it; "▶ Play slide" plays the whole slide (including the morph from the
+previous slide). The animations are stored in
 `index.html` (a small JSON block per slide) and play in any browser without slidesmith through
 the bundled `lib/svg-anim/svg-anim.js` plugin. For decks not made by slidesmith, slidesmith asks
 once to add that plugin to `Reveal.initialize({...})`.

@@ -393,6 +393,8 @@ export function pruneAnimSteps(section: Element): void {
   if (error) return;
   const ids = new Set(Array.from(section.querySelectorAll('[id]')).map((el) => el.id));
   for (const step of data.steps) {
-    if (!ids.has(step.target)) removeAnimStep(section, step.id);
+    if (!ids.has(step.target) || (step.path && !ids.has(step.path))) {
+      removeAnimStep(section, step.id);
+    }
   }
 }

@@ -8,6 +8,7 @@ import { LayersTab } from './LayersTab';
 import { SetupTab } from './SetupTab';
 import type { AnimActions } from './SvgAnimPanel';
 import { layerIds } from './SvgLayerTree';
+import { SvgLayerPanel } from './SvgLayerPanel';
 
 export type InspectorTab = 'design' | 'animate' | 'layers' | 'setup';
 
@@ -60,7 +61,7 @@ export function Inspector(props: Props) {
     : null;
   const { onHighlightLayer } = props;
   useEffect(() => {
-    onHighlightLayer(tab === 'animate' || tab === 'layers' ? layerEl : null);
+    onHighlightLayer(layerEl);
   }, [layerEl, tab, snap.revision, onHighlightLayer]);
   const choose = (t: InspectorTab) => {
     setTab(t);
@@ -123,7 +124,22 @@ export function Inspector(props: Props) {
           (snap.readOnly ? (
             <p className="muted small inspector-hint">The deck is read-only.</p>
           ) : (
-            <DesignTab info={info} selection={selection} />
+            <DesignTab
+              info={info}
+              selection={selection}
+              svgLayer={
+                selectedSvg && (
+                  <SvgLayerPanel
+                    session={props.session}
+                    svg={selectedSvg}
+                    layer={layer}
+                    onLayer={setLayer}
+                    revision={snap.revision}
+                    actions={props.anim}
+                  />
+                )
+              }
+            />
           ))}
         {tab === 'animate' && (
           <AnimateTab

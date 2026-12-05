@@ -30,6 +30,15 @@ export function baseTransform(el: SVGGraphicsElement): Matrix {
  */
 export function parentCtm(el: SVGGraphicsElement): Matrix {
   const parent = el.parentNode;
+  if (parent && (parent as Element).localName === 'svg') {
+    // Browsers disagree on what an <svg>'s own getCTM() includes (Firefox leaves out its
+    // viewBox), so measure the parent's user space with a temporary child instead.
+    const probe = el.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'g');
+    parent.appendChild(probe);
+    const ctm = (probe as SVGGElement).getCTM();
+    probe.remove();
+    if (ctm) return fromDomMatrix(ctm);
+  }
   if (parent && 'getCTM' in parent) {
     const ctm = (parent as SVGGraphicsElement).getCTM();
     if (ctm) return fromDomMatrix(ctm);

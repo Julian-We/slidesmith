@@ -197,6 +197,8 @@ const ANIM_TYPE_LABELS: Record<AnimStep['type'], string> = {
   rotate: 'Rotate',
   color: 'Colour',
   opacity: 'Opacity',
+  path: 'Follow path',
+  loop: 'Loop',
 };
 
 /** "PGCs: Move" for an SVG animation step (target shown by its original id). */
@@ -206,7 +208,8 @@ export function animStepLabel(section: Element | null, step: AnimStep): string {
     : undefined;
   const svg = target?.closest('svg');
   const name = svg ? originalSvgId(svg, step.target) : step.target;
-  return `${name}: ${ANIM_TYPE_LABELS[step.type]}`;
+  const loop = step.type === 'loop' && step.loop ? ` (${step.loop})` : '';
+  return `${name}: ${ANIM_TYPE_LABELS[step.type]}${loop}`;
 }
 
 function placeholderLabel(el: Element): string {

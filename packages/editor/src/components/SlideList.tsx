@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { dropTarget, keyboardMoveTarget, type MoveTarget } from '@slidesmith/deck-core';
+import { dropTarget, getSlideAt, keyboardMoveTarget, type MoveTarget } from '@slidesmith/deck-core';
 import type { DeckSession, SlideItem } from '../session/DeckSession';
 
 interface Props {
@@ -12,6 +12,8 @@ interface Props {
   /** Open the template picker for a new slide after / below `path`. */
   onAddSlide: (where: { after: number[] } | { below: number[] }) => void;
   onSaveTemplate: (path: number[]) => void;
+  /** Copy a slide with the end state of its SVG animations (shown for slides with an SVG). */
+  onDuplicateWithEndState: (path: number[]) => void;
 }
 
 /** Pointer offset (px) to the right that turns a drop into a vertical slide. */
@@ -41,8 +43,13 @@ export function SlideList({
   onSelect,
   onAddSlide,
   onSaveTemplate,
+  onDuplicateWithEndState,
 }: Props) {
   const current = currentPath.join('.');
+  const hasSvg = (path: number[]) => {
+    const section = session.doc && getSlideAt(session.doc, path);
+    return !!section?.querySelector('svg[data-ss-svg]');
+  };
   const listRef = useRef<HTMLOListElement>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -245,6 +252,16 @@ export function SlideList({
                   >
                     {s.isStack ? 'Duplicate stack' : 'Duplicate'}
                   </button>
+                  {!s.isStack && hasSvg(s.path) && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      title="A copy showing how the SVG animations end, with Auto-animate on"
+                      onClick={() => run(() => onDuplicateWithEndState(s.path))}
+                    >
+                      Duplicate with end state
+                    </button>
+                  )}
                   {!s.isStack && !inStack && s.path[0]! > 0 && (
                     <button
                       type="button"

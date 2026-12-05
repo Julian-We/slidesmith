@@ -20,6 +20,8 @@ export const ANIM_TYPES = [
   'rotate',
   'color',
   'opacity',
+  'path',
+  'loop',
 ] as const;
 export type AnimType = (typeof ANIM_TYPES)[number];
 
@@ -29,6 +31,17 @@ export type AnimTrigger = (typeof ANIM_TRIGGERS)[number];
 export const APPEAR_EFFECTS = ['fade', 'zoom'] as const;
 export const HIGHLIGHT_STYLES = ['glow', 'dim-others'] as const;
 export const EASINGS = ['ease', 'ease-in', 'ease-out', 'ease-in-out', 'linear'] as const;
+export const LOOP_EFFECTS = ['pulse', 'wiggle', 'blink', 'float', 'spin'] as const;
+export type LoopEffect = (typeof LOOP_EFFECTS)[number];
+/** Default loop period (one cycle) in ms, and the default strength per effect. */
+export const DEFAULT_LOOP_PERIOD_MS = 1200;
+export const DEFAULT_LOOP_STRENGTH: Record<LoopEffect, number> = {
+  pulse: 0.15, // scale +15%
+  wiggle: 8, // ±8°
+  blink: 0.8, // opacity down by 80%
+  float: 10, // ±10 root units
+  spin: 1, // turns per cycle
+};
 
 export interface AnimStep {
   id: string;
@@ -58,6 +71,20 @@ export interface AnimStep {
   /** color: fill and/or stroke colour of every shape in the target. */
   fill?: string;
   stroke?: string;
+  /** path: id of the path (an SVGGeometryElement in the same SVG) to follow. */
+  path?: string;
+  /** path: put the element's centre on the path (default: follow its shape from where it is). */
+  snap?: boolean;
+  /** path: turn with the path's direction. */
+  orient?: boolean;
+  /** loop: the repeating effect. */
+  loop?: LoopEffect;
+  /** loop: one cycle in ms. */
+  period?: number;
+  /** loop: amount (see {@link DEFAULT_LOOP_STRENGTH}). */
+  strength?: number;
+  /** loop: number of cycles (omitted: until the slide is left). */
+  repeat?: number;
 }
 
 export interface AnimData {
@@ -104,6 +131,13 @@ const KNOWN_KEYS = new Set([
   'to',
   'fill',
   'stroke',
+  'path',
+  'snap',
+  'orient',
+  'loop',
+  'period',
+  'strength',
+  'repeat',
 ]);
 
 /** Validate one step; returns a clean copy (unknown keys dropped) or the problems found. */
@@ -150,6 +184,20 @@ export function validateStep(raw: unknown, where = 'step'): Result<AnimStep> {
       if (v !== undefined && (typeof v !== 'string' || !isValidColor(v))) err(`invalid ${key}`);
     }
     if (s.fill === undefined && s.stroke === undefined) err('color needs fill and/or stroke');
+  }
+  if (type === 'path') {
+    if (typeof s.path !== 'string' || !ID.test(s.path)) err('path needs path: id of a path');
+    for (const key of ['snap', 'orient'] as const) {
+      if (s[key] !== undefined && typeof s[key] !== 'boolean') err(`${key} must be true/false`);
+    }
+  }
+  if (type === 'loop') {
+    if (!LOOP_EFFECTS.includes(s.loop as LoopEffect)) err('loop needs loop: effect');
+    if (s.period !== undefined && !finite(s.period, 50, MAX_DURATION_MS)) err('invalid period');
+    if (s.strength !== undefined && !finite(s.strength, -1e4, 1e4)) err('invalid strength');
+    if (s.repeat !== undefined && !(Number.isInteger(s.repeat) && finite(s.repeat, 1, 1000))) {
+      err('invalid repeat');
+    }
   }
   if (errors.length) return { ok: false, errors };
   const clean: Record<string, unknown> = {};

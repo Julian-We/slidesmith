@@ -6,6 +6,7 @@ import {
   lineIndent,
   outerHtmlOf,
   readMathBlock,
+  slidePath,
   slideTitle,
   type PluginStatus,
 } from '@slidesmith/deck-core';
@@ -200,6 +201,41 @@ export function Editor({ session, snap }: Props) {
   useEffect(() => {
     withSvgAnimRef.current = (then) => withPlugin('svgAnim', 'animate SVG groups', then);
   });
+  /** Copy a slide with the end state of its SVG animations (measured in the preview). */
+  const duplicateWithEndState = useCallback(
+    (path: number[]) => {
+      const run = () => {
+        const c = controllerRef.current;
+        const section = session.doc && getSlideAt(session.doc, path);
+        if (!c || !section) return;
+        const layers = c.endLayers(section);
+        if (!layers) {
+          setUploadError('The slide’s end state could not be measured. Try again.');
+          return;
+        }
+        const transforms: Record<string, string> = {};
+        const stroked: Record<string, number[]> = {};
+        for (const [id, layer] of Object.entries(layers)) {
+          const el = Array.from(section.querySelectorAll('[id]')).find((e) => e.id === id);
+          const t = el && c.layerTransform(el, layer);
+          if (t) transforms[id] = t;
+          const s = el && c.strokedShapes(el);
+          if (s) stroked[id] = s;
+        }
+        session.duplicateWithEndState(path, layers, transforms, stroked);
+      };
+      withSvgAnimRef.current(() => {
+        controllerRef.current?.stopEditing();
+        if (session.getSnapshot().currentPath.join('.') === path.join('.')) run();
+        else {
+          // Measured on the shown slide (hidden slides have no layout).
+          session.navigate(path);
+          setTimeout(run, 100);
+        }
+      });
+    },
+    [session],
+  );
   const animActions = useMemo<AnimActions>(
     () => ({
       withSvgAnim: (then) => withSvgAnimRef.current(then),
@@ -207,9 +243,19 @@ export function Editor({ session, snap }: Props) {
       stopPlaying: () => controllerRef.current?.stopPlaying(),
       previewRun: (runId) => void controllerRef.current?.previewRun(runId),
       editMove: (stepId) => controllerRef.current?.editMoveStep(stepId),
+      drawPath: (svg, done) => controllerRef.current?.drawPath(svg, done) ?? false,
+      editPath: (path) => controllerRef.current?.editPath(path),
+      highlightPath: (path) => controllerRef.current?.highlightPath(path),
+      dragLayer: (el, commit) => controllerRef.current?.dragLayer(el, commit),
+      layerTransform: (el, layer) => controllerRef.current?.layerTransform(el, layer) ?? null,
+      strokedShapes: (el) => controllerRef.current?.strokedShapes(el) ?? null,
+      duplicateWithEndState: (section) => {
+        const path = slidePath(section);
+        if (path) duplicateWithEndState(path);
+      },
       playing,
     }),
-    [playing],
+    [playing, duplicateWithEndState],
   );
   const highlightLayer = useCallback(
     (el: Element | null) => controllerRef.current?.highlightLayer(el),
@@ -324,6 +370,7 @@ export function Editor({ session, snap }: Props) {
             controllerRef.current?.stopEditing();
             setSaveTemplate(path);
           }}
+          onDuplicateWithEndState={duplicateWithEndState}
         />
         <main className="stage-column">
           <div
