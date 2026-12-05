@@ -33,7 +33,8 @@ export class DeckError extends Error {
       | 'unsafe-path'
       | 'bad-asset'
       | 'bad-template'
-      | 'not-found',
+      | 'not-found'
+      | 'no-tool',
     message: string,
   ) {
     super(message);
@@ -234,7 +235,19 @@ export async function isFolderEmpty(config: Config): Promise<boolean> {
 
 // ---- assets ----
 
-export const ASSET_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg'] as const;
+export const ASSET_EXTENSIONS = [
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'avif',
+  'svg',
+  // Originals kept next to their converted copies (TIFF → PNG, PDF → SVG).
+  'tif',
+  'tiff',
+  'pdf',
+] as const;
 
 /** A safe file name for `assets/`: no folders, no leading dot, a known image extension. */
 export function sanitizeAssetName(name: string): string {
@@ -271,6 +284,11 @@ function looksLike(ext: string, bytes: Buffer): boolean {
       return ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP';
     case 'avif':
       return ascii(4, 8) === 'ftyp' && /avi[fs]|mif1/.test(ascii(8, 32));
+    case 'tif':
+    case 'tiff':
+      return ascii(0, 4) === 'II*\0' || ascii(0, 4) === 'MM\0*';
+    case 'pdf':
+      return ascii(0, 5) === '%PDF-';
     case 'svg': {
       const head = bytes
         .subarray(0, 4096)

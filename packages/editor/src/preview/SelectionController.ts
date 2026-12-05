@@ -12,6 +12,8 @@
  * nothing changes, the preview is restored.
  */
 import {
+  readScale,
+  syncScaleBars,
   isShape,
   readShape,
   renderShape,
@@ -93,6 +95,7 @@ export type SelectionCommands = Pick<
   | 'setFragment'
   | 'restack'
   | 'select'
+  | 'setScale'
 > & {
   /** Open the file picker to fill the selected image placeholder. */
   chooseImage: () => void;
@@ -138,7 +141,8 @@ export class SelectionController {
   /** Boxes changed by the current gesture (deck element → box). */
   private live = new Map<Element, Box>();
   private info: SelectionInfo = EMPTY;
-  private keepRatio = true;
+  /** Shift is down (fixed aspect ratio while resizing). */
+  private shift = false;
   onChange: (info: SelectionInfo) => void = () => {};
 
   constructor(private readonly host: PreviewHost) {}
@@ -278,7 +282,13 @@ export class SelectionController {
     const line = single ? readShape(single)?.type === 'line' : false;
     set('resizable', !!single && !line);
     set('rotatable', !!single && !line);
-    set('renderDirections', fixed ? ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se'] : ['w', 'e']);
+    // A scale bar linked to a calibrated image only gets longer or shorter.
+    const linkedBar =
+      !!single && readShape(single)?.type === 'scalebar' && !!readShape(single)?.ref;
+    set(
+      'renderDirections',
+      fixed && !linkedBar ? ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se'] : ['w', 'e'],
+    );
     set('keepRatio', !!single && this.ratioLocked(single));
     const guidelines = sectionPreview ? [sectionPreview, ...others] : others;
     const current = this.guidelines;
@@ -311,19 +321,17 @@ export class SelectionController {
     m.target = target;
   }
 
-  /** Media keep their aspect ratio unless Shift is down; shapes only while Shift is down. */
+  /** Media always keep their aspect ratio; everything else while Shift is down. */
   private ratioLocked(el: Element): boolean {
-    if (isMedia(el)) return this.keepRatio;
-    return isShape(el) && !this.keepRatio;
+    return isMedia(el) || this.shift;
   }
 
-  /** Shift toggles the aspect ratio lock while resizing. */
+  /** Shift locks the aspect ratio while resizing (also read from mouse events' modifier state). */
   setShift(down: boolean) {
-    this.keepRatio = !down;
+    if (down === this.shift) return;
+    this.shift = down;
     const single = this.selected.length === 1 ? this.selected[0]! : null;
-    if (this.moveable && single && (isMedia(single) || isShape(single))) {
-      this.moveable.keepRatio = this.ratioLocked(single);
-    }
+    if (this.moveable && single) this.moveable.keepRatio = this.ratioLocked(single);
   }
 
   updateRect() {
@@ -376,6 +384,47 @@ export class SelectionController {
     };
   }
 
+  /** Preview-only copies left at the original places during an Option-drag. */
+  private ghosts: Element[] = [];
+
+  private addGhosts() {
+    for (const el of this.selected) {
+      const target = this.host.previewOf(el);
+      if (!target) continue;
+      const ghost = target.cloneNode(true) as HTMLElement;
+      for (const n of [ghost, ...Array.from(ghost.querySelectorAll('[data-ss-node]'))]) {
+        n.removeAttribute('data-ss-node');
+        n.removeAttribute('data-ss-selectable');
+      }
+      ghost.setAttribute('data-ss-ghost', '');
+      ghost.style.pointerEvents = 'none';
+      target.before(ghost);
+      this.ghosts.push(ghost);
+    }
+    const doc = this.ghosts[0]?.ownerDocument;
+    doc?.documentElement.classList.add('ss-copy-drag');
+  }
+
+  /** Remove the ghosts; true when an Option-drag was in progress. */
+  private removeGhosts(): boolean {
+    if (!this.ghosts.length) return false;
+    this.ghosts[0]!.ownerDocument.documentElement.classList.remove('ss-copy-drag');
+    for (const g of this.ghosts) g.remove();
+    this.ghosts = [];
+    return true;
+  }
+
+  /** End of an Option-drag: copies at the new boxes, originals unchanged; selects the copies. */
+  private commitCopies(boxes: Map<Element, Box>) {
+    const section = this.host.currentDeckSlide();
+    if (!section) return;
+    const freeze = this.pending?.section === section ? this.pending.boxes : undefined;
+    this.pending = null;
+    const copies = this.host.session.duplicateMoved(section, boxes, freeze);
+    if (copies.length) this.select(copies);
+    else this.retarget();
+  }
+
   /** Write boxes to the deck (with the pending freeze, if any) as one undo step. */
   commit(boxes: Map<Element, Box>, label: string, mergeKey?: string) {
     const section = this.host.currentDeckSlide();
@@ -414,11 +463,18 @@ export class SelectionController {
       this.host.gesture(false);
       const boxes = new Map(this.live);
       this.live.clear();
-      if (isChange && boxes.size) this.commit(boxes, label);
+      const copying = this.removeGhosts();
+      if (copying && isChange && boxes.size) this.commitCopies(boxes);
+      else if (isChange && boxes.size) this.commit(boxes, label);
       else this.retarget();
     };
+    /** Option/Alt-drag moves copies: ghosts of the originals stay in place meanwhile. */
+    const startDrag = (e: { inputEvent?: Event | null }) => {
+      startGesture();
+      if ((e.inputEvent as MouseEvent | null | undefined)?.altKey) this.addGhosts();
+    };
 
-    m.on('dragStart', startGesture);
+    m.on('dragStart', startDrag);
     m.on('drag', (e) => {
       const lb = liveBox(e.target);
       if (!lb) return;
@@ -428,7 +484,7 @@ export class SelectionController {
     });
     m.on('dragEnd', (e) => endGesture(e.isDrag, 'Move'));
 
-    m.on('dragGroupStart', startGesture);
+    m.on('dragGroupStart', startDrag);
     m.on('dragGroup', (e) => {
       for (const ev of e.events) {
         const lb = liveBox(ev.target);
@@ -460,6 +516,9 @@ export class SelectionController {
       writeStyleProps(e.target, props);
       // Shapes regenerate their geometry live (strokes and radii keep their size).
       if (isShape(lb.el)) renderShape(e.target);
+      // Scale bars linked to a calibrated image follow it live.
+      const slide = e.target.closest('section');
+      if (slide && readScale(lb.el)) syncScaleBars(slide);
     });
     m.on('resizeEnd', (e) => endGesture(e.isDrag, 'Resize'));
 
@@ -553,6 +612,24 @@ export class SelectionController {
     const freeze = this.pending?.section === section ? this.pending.boxes : undefined;
     if (this.host.session.setZOrder(section, bottomToTop, freeze)) this.pending = null;
     else if (!this.selected.some((el) => !isPositioned(el))) this.revertPending();
+    this.retarget();
+    this.emit();
+  }
+
+  /**
+   * Calibrate an image or inline SVG (`distance` canvas px on it are `value` `unit`). A flow slide is
+   * frozen first, in the same undo step, so the element has a box to measure against.
+   */
+  setScale(el: Element, unit: string, value: number, distance: number) {
+    const section = this.host.currentDeckSlide();
+    if (!section) return;
+    if (!isPositioned(el) && this.pending?.section !== section) {
+      this.revertPending();
+      this.prepareFreeze(section);
+    }
+    const freeze = this.pending?.section === section ? this.pending.boxes : undefined;
+    if (this.host.session.setScale(el, unit, value, distance, freeze)) this.pending = null;
+    else this.revertPending();
     this.retarget();
     this.emit();
   }

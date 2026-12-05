@@ -6,6 +6,15 @@
  * the preview listens to `onChange()` to know when to patch or rebuild.
  */
 import {
+  clearScale as clearScaleOp,
+  findCalibratedUnder,
+  linkScaleBar,
+  readBox,
+  readShape,
+  setScale as setScaleOp,
+  newScaleKey,
+  readScale,
+  syncScaleBars,
   convertToPath as convertToPathOp,
   lineEndsOnCanvas,
   ensureShapeText,
@@ -107,6 +116,8 @@ import {
   type ZOrderOp,
 } from '@slidesmith/deck-core';
 import { ApiError, type Api, type DeckStatus, type Health } from '../api';
+import { mergeHint } from './merge-hint';
+import { isPdfFile, isTiffFile, isTiffSrc, pngName, tiffToPng } from '../image-import';
 
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'error' | 'conflict';
 
@@ -359,9 +370,14 @@ export class DeckSession {
     if (!path || this.snapshot.readOnly) return false;
     const before = innerHtmlOf(section);
     mutate();
+    // Scale bars linked to a calibrated image follow it (no-op without bars).
+    syncScaleBars(section);
     const after = innerHtmlOf(section);
     if (before === after) return false;
-    this.history.push({ kind: 'slide', path, before, after, label }, { mergeKey: opts.mergeKey });
+    this.history.push(
+      { kind: 'slide', path, before, after, label },
+      { mergeKey: opts.mergeKey ?? mergeHint() },
+    );
     this.refresh();
     this.emit(opts.change ? opts.change(path) : { kind: 'slide', path });
     this.markDirty();
@@ -421,9 +437,15 @@ export class DeckSession {
       opts.label,
       () => {
         if (opts.freeze) freezeSlide(section, opts.freeze);
+        const resizedBars: Element[] = [];
         for (const [el, box] of boxes) {
+          if (readShape(el)?.type === 'scalebar' && readBox(el).width !== box.width) {
+            resizedBars.push(el);
+          }
           setBox(el, { ...box, height: hasFixedHeight(el) ? box.height : undefined });
         }
+        // A linked scale bar resized by hand takes a nice value from its new length.
+        syncScaleBars(section, resizedBars);
       },
       {
         change: () => ({ kind: 'attrs', elements: positionableChildren(section) }),
@@ -479,6 +501,27 @@ export class DeckSession {
     });
   }
 
+  /**
+   * Option-drag: copies of the dragged elements at their new boxes, the originals stay where they
+   * were (one undo step). Returns the copies.
+   */
+  duplicateMoved(
+    section: Element,
+    boxes: Map<Element, Box>,
+    freeze?: Map<Element, Box>,
+  ): Element[] {
+    const copies: Element[] = [];
+    this.editSlide(section, 'Duplicate', () => {
+      if (freeze) freezeSlide(section, freeze);
+      for (const [el, box] of boxes) {
+        const copy = duplicateElement(el);
+        setBox(copy, { ...box, height: hasFixedHeight(copy) ? box.height : undefined });
+        copies.push(copy);
+      }
+    });
+    return copies;
+  }
+
   duplicateElements(section: Element, els: Element[], freeze?: Map<Element, Box>): Element[] {
     const copies: Element[] = [];
     this.editSlide(section, 'Duplicate', () => {
@@ -500,10 +543,9 @@ export class DeckSession {
   ): Promise<Element | null> {
     if (this.snapshot.readOnly) return null;
     if (isSvgFile(file)) return this.addSvg(section, file, canvas, center);
-    const [{ path }, natural] = await Promise.all([
-      this.api.uploadAsset(file, file.name || 'pasted-image.png'),
-      naturalSize(file),
-    ]);
+    const up = await this.uploadImage(file);
+    if (!up) return null;
+    const { path, natural } = up;
     const scale = Math.min(
       1,
       (canvas.width * IMAGE_MAX_SHARE) / natural.width,
@@ -515,8 +557,83 @@ export class DeckSession {
     const cy = center?.y ?? canvas.height / 2;
     const left = Math.round(Math.min(Math.max(cx - width / 2, 0), canvas.width - width));
     const top = Math.round(Math.min(Math.max(cy - height / 2, 0), canvas.height - height));
-    const html = `<img src="${escapeHtml(path)}" alt="" style="position: absolute; left: ${left}px; top: ${top}px; width: ${width}px; height: ${height}px; max-width: none; max-height: none">`;
+    const calibration = up.scale
+      ? ` data-ss-scale="${escapeHtml(JSON.stringify({ v: 1, key: newScaleKey(this.requireDoc()), unit: up.scale.unit, width: Number(up.scale.width.toPrecision(6)) }))}"`
+      : '';
+    const html = `<img src="${escapeHtml(path)}" alt=""${calibration} style="position: absolute; left: ${left}px; top: ${top}px; width: ${width}px; height: ${height}px; max-width: none; max-height: none">`;
     return this.insertElement(section, html, 'Add image');
+  }
+
+  /** Asks which page of a PDF with several pages to import (null = cancel). Set by the editor. */
+  private choosePdfPage: (pages: number, name: string) => Promise<number | null> = () =>
+    Promise.resolve(1);
+
+  setPdfPageChooser(choose: (pages: number, name: string) => Promise<number | null>) {
+    this.choosePdfPage = choose;
+  }
+
+  /**
+   * Upload an image file for an `<img>`: TIFF → PNG (with ImageJ calibration), PDF → SVG; the
+   * originals are kept in `assets/`. null when the user cancelled.
+   */
+  private async uploadImage(file: File): Promise<{
+    path: string;
+    natural: { width: number; height: number };
+    scale: { unit: string; width: number } | null;
+  } | null> {
+    if (isTiffFile(file)) {
+      const name = file.name || 'image.tif';
+      const tiff = await tiffToPng(await file.arrayBuffer()).catch((e: unknown) => {
+        throw new Error(`The TIFF file could not be read: ${e instanceof Error ? e.message : e}`);
+      });
+      const [, { path }] = await Promise.all([
+        this.api.uploadAsset(file, name),
+        this.api.uploadAsset(tiff.png, pngName(name)),
+      ]);
+      return { path, natural: { width: tiff.width, height: tiff.height }, scale: tiff.scale };
+    }
+    if (isPdfFile(file)) {
+      const name = file.name || 'figure.pdf';
+      const { path: pdf } = await this.api.uploadAsset(file, name);
+      let res = await this.api.pdfToSvg(pdf);
+      if (!res.path) {
+        const page = await this.choosePdfPage(res.pages, name);
+        if (page === null) return null;
+        res = await this.api.pdfToSvg(pdf, page);
+      }
+      const path = res.path!;
+      const blob = await fetch(`/deck/${path.split('/').map(encodeURIComponent).join('/')}`).then(
+        (r) => r.blob(),
+      );
+      return { path, natural: await naturalSize(blob), scale: null };
+    }
+    const [{ path }, natural] = await Promise.all([
+      this.api.uploadAsset(file, file.name || 'pasted-image.png'),
+      naturalSize(file),
+    ]);
+    return { path, natural, scale: null };
+  }
+
+  /**
+   * An existing `<img>` showing a TIFF (only Safari can): convert it to PNG next to it and point the
+   * image there (box kept; ImageJ calibration added if the image has none).
+   */
+  async convertTiffImage(img: Element): Promise<boolean> {
+    const section = img.closest('section');
+    const src = img.getAttribute('src') ?? '';
+    if (!section || !isTiffSrc(src) || this.snapshot.readOnly) return false;
+    if (isOutsideDeckUrl(src)) {
+      throw new Error('The TIFF is outside the deck folder, which slidesmith cannot read.');
+    }
+    const res = await fetch(`/deck/${src.replace(/^\.\//, '')}`);
+    if (!res.ok) throw new Error(`${src} could not be loaded (${res.status})`);
+    const tiff = await tiffToPng(await res.arrayBuffer());
+    const name = decodeURIComponent(src.split(/[?#]/)[0]!.split('/').pop() ?? 'image.tif');
+    const { path } = await this.api.uploadAsset(tiff.png, pngName(name));
+    return this.editSlide(section, 'Convert TIFF to PNG', () => {
+      img.setAttribute('src', path);
+      if (tiff.scale && !readScale(img)) setScaleOp(img, tiff.scale.unit, tiff.scale.width);
+    });
   }
 
   // ---- SVG import & animation (Phase 5) ----
@@ -740,8 +857,55 @@ export class DeckSession {
     const el = build(doc, chooseSvgPrefix(doc, section, null));
     const ok = this.editSlide(section, 'Add shape', () => {
       insertChildIndented(section, el, section.querySelector(':scope > aside.notes'));
+      // A scale bar drawn on a calibrated image is linked to it.
+      if (readShape(el)?.type === 'scalebar') {
+        const b = readBox(el);
+        const target = findCalibratedUnder(section, {
+          left: b.left ?? 0,
+          top: b.top ?? 0,
+          width: b.width ?? 0,
+          height: b.height ?? 0,
+        });
+        if (target) linkScaleBar(el, target);
+      }
     });
     return ok ? el : null;
+  }
+
+  /**
+   * Calibrate an image or inline SVG: `distance` canvas px on it are `value` `unit`. A slide that
+   * isn't positioned yet is frozen first (`freeze`, same undo step).
+   */
+  setScale(
+    el: Element,
+    unit: string,
+    value: number,
+    distance: number,
+    freeze?: Map<Element, Box>,
+  ): boolean {
+    const section = el.closest('section');
+    if (!section || !(value > 0) || !(distance > 0)) return false;
+    return this.editSlide(section, 'Set scale', () => {
+      if (freeze) freezeSlide(section, freeze);
+      const width = readBox(el).width;
+      if (width) setScaleOp(el, unit, (value * width) / distance);
+    });
+  }
+
+  clearScale(el: Element): boolean {
+    const section = el.closest('section');
+    if (!section) return false;
+    return this.editSlide(section, 'Clear scale', () => clearScaleOp(el));
+  }
+
+  /** Link a scale bar to a calibrated element (or unlink it: null). */
+  linkScaleBar(bar: Element, target: Element | null): boolean {
+    const section = bar.closest('section');
+    if (!section) return false;
+    return this.editSlide(section, target ? 'Link scale bar' : 'Unlink scale bar', () => {
+      if (target) linkScaleBar(bar, target);
+      else setShapeParamsOp(bar, { ref: undefined });
+    });
   }
 
   /** Style of shapes on one slide (fill/stroke null = none). */
@@ -1031,7 +1195,7 @@ export class DeckSession {
     const next = mutate(doc);
     const after = innerHtmlOf(container);
     if (!next || before === after) return false;
-    this.history.push({ kind: 'slides', before, after, label });
+    this.history.push({ kind: 'slides', before, after, label }, { mergeKey: mergeHint() });
     const path = leafPath(doc, next);
     this.refresh({ currentPath: path });
     this.emit({ kind: 'structure', path });
@@ -1144,14 +1308,12 @@ export class DeckSession {
       });
       return out;
     }
-    const [{ path }, natural] = await Promise.all([
-      this.api.uploadAsset(file, file.name || 'pasted-image.png'),
-      naturalSize(file),
-    ]);
-    if (!placeholder.isConnected) return null;
+    const up = await this.uploadImage(file);
+    if (!up || !placeholder.isConnected) return null;
     let img: Element | null = null;
     this.editSlide(section, 'Add image', () => {
-      img = fillImagePlaceholderOp(placeholder, path, natural);
+      img = fillImagePlaceholderOp(placeholder, up.path, up.natural);
+      if (up.scale) setScaleOp(img, up.scale.unit, up.scale.width);
     });
     return img;
   }

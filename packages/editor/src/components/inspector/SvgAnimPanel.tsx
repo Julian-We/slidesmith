@@ -239,13 +239,11 @@ function StepEditor(props: {
         <>
           <div className="num-row">
             <NumberField
-              key={`x${step.by?.[0]}`}
               label="Δx"
               value={step.by?.[0] ?? 0}
               onCommit={(v) => set({ by: [Math.round(v), step.by?.[1] ?? 0] })}
             />
             <NumberField
-              key={`y${step.by?.[1]}`}
               label="Δy"
               value={step.by?.[1] ?? 0}
               onCommit={(v) => set({ by: [step.by?.[0] ?? 0, Math.round(v)] })}
@@ -268,7 +266,6 @@ function StepEditor(props: {
       )}
       {step.type === 'scale' && (
         <NumberField
-          key={`s${step.to}`}
           label="Scale ×"
           value={step.to ?? 1}
           onCommit={(v) => set({ to: Math.max(0, Math.min(100, v)) })}
@@ -276,7 +273,6 @@ function StepEditor(props: {
       )}
       {step.type === 'rotate' && (
         <NumberField
-          key={`r${step.to}`}
           label="Angle °"
           value={step.to ?? 0}
           onCommit={(v) => set({ to: Math.max(-3600, Math.min(3600, v)) })}
@@ -284,7 +280,6 @@ function StepEditor(props: {
       )}
       {step.type === 'opacity' && (
         <NumberField
-          key={`o${step.to}`}
           label="Opacity"
           value={step.to ?? 1}
           onCommit={(v) => set({ to: Math.max(0, Math.min(1, v)) })}
@@ -352,7 +347,6 @@ function StepEditor(props: {
           />
           <div className="num-row">
             <NumberField
-              key={`p${step.period}`}
               label="Cycle ms"
               value={step.period ?? DEFAULT_LOOP_PERIOD_MS}
               onCommit={(v) => {
@@ -361,7 +355,6 @@ function StepEditor(props: {
               }}
             />
             <NumberField
-              key={`k${step.strength}${loop}`}
               label={STRENGTH[loop].label}
               value={(step.strength ?? DEFAULT_LOOP_STRENGTH[loop]) * STRENGTH[loop].k}
               onCommit={(v) => {
@@ -371,7 +364,6 @@ function StepEditor(props: {
             />
           </div>
           <NumberField
-            key={`n${step.repeat}`}
             label="Repeat (0 = until the slide is left)"
             value={step.repeat ?? 0}
             onCommit={(v) => {
@@ -398,14 +390,12 @@ function StepEditor(props: {
       <div className="num-row">
         {step.type !== 'loop' && (
           <NumberField
-            key={`d${step.duration}`}
             label="Duration ms"
             value={step.duration ?? DEFAULT_DURATION_MS}
             onCommit={(v) => set({ duration: ms(v) === DEFAULT_DURATION_MS ? undefined : ms(v) })}
           />
         )}
         <NumberField
-          key={`w${step.delay}`}
           label="Delay ms"
           value={step.delay ?? 0}
           onCommit={(v) => set({ delay: ms(v) || undefined })}
@@ -436,7 +426,6 @@ function StepEditor(props: {
           />
           {step.each && (
             <NumberField
-              key={`g${step.stagger}`}
               label="Stagger ms"
               value={step.stagger ?? 0}
               onCommit={(v) => set({ stagger: ms(v) || undefined })}

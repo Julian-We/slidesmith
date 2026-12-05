@@ -10,6 +10,8 @@ interface Props {
   svgLayer?: ReactNode;
   /** Shape styling (when shapes are selected). */
   shape?: ReactNode;
+  /** Image scale calibration (when an image or inline SVG is selected). */
+  imageScale?: ReactNode;
 }
 
 const ALIGN: { edge: AlignEdge; label: string; title: string }[] = [
@@ -32,7 +34,7 @@ const ARRANGE = [
 ] as const;
 
 /** Position, size, rotation, alignment, stacking and alt text of the selection. */
-export function DesignTab({ info, selection, svgLayer, shape }: Props) {
+export function DesignTab({ info, selection, svgLayer, shape, imageScale }: Props) {
   if (!info.count) {
     return (
       <p className="muted small inspector-hint">
@@ -49,32 +51,27 @@ export function DesignTab({ info, selection, svgLayer, shape }: Props) {
         <Group title="Position & size">
           <div className="field-grid">
             <NumberField
-              key={`X${s.box.left}`}
               label="X"
               value={s.box.left}
               onCommit={(left) => selection.setFields({ left })}
             />
             <NumberField
-              key={`Y${s.box.top}`}
               label="Y"
               value={s.box.top}
               onCommit={(top) => selection.setFields({ top })}
             />
             <NumberField
-              key={`W${s.box.width}`}
               label="W"
               value={s.box.width}
               onCommit={(width) => selection.setFields({ width })}
             />
             <NumberField
-              key={`H${s.box.height}`}
               label="H"
               value={s.box.height}
               disabled={!s.fixedHeight}
               onCommit={(height) => selection.setFields({ height })}
             />
             <NumberField
-              key={`°${s.box.rotation}`}
               label="°"
               value={s.box.rotation}
               onCommit={(rotation) => selection.setFields({ rotation })}
@@ -156,6 +153,7 @@ export function DesignTab({ info, selection, svgLayer, shape }: Props) {
           />
         </Group>
       )}
+      {imageScale}
       {shape}
       {s?.hasText && !shape && (
         <p className="muted small">Double-click or Enter to edit the text.</p>

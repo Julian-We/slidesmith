@@ -26,6 +26,25 @@ import {
   type Anchor,
   type Pt,
 } from './path-data';
+import {
+  blockArrowAnchors,
+  braceAnchors,
+  bubbleAnchors,
+  nearestOnBox,
+  sketchRingAnchors,
+  type BlockArrowKind,
+  type BraceKind,
+  type Direction,
+  bendPoint,
+  closedAnchors,
+  ellipseAnchors,
+  fitToBox,
+  head,
+  lineCurve,
+  norm,
+  polygonPoints,
+  roundedRect,
+} from './shape-geometry';
 
 export const SHAPE_ATTR = 'data-ss-shape';
 export const SHAPE_TEXT_ATTR = 'data-ss-shape-text';
@@ -41,6 +60,14 @@ export const SHAPE_TYPES = [
   'star',
   'line',
   'path',
+  // annotations (5c-2)
+  'brace',
+  'label',
+  'bubble',
+  'highlight',
+  'ring',
+  'block-arrow',
+  'scalebar',
 ] as const;
 export type ShapeType = (typeof SHAPE_TYPES)[number];
 
@@ -79,7 +106,44 @@ export interface ShapeParams {
   closed?: boolean;
   /** stroke dash pattern (scaled with the stroke width). */
   dash?: DashType;
+  /** brace: curly/square/round; block-arrow: single/double/chevron. */
+  kind?: string;
+  /** brace: the side the tip points to. */
+  dir?: Direction;
+  /** brace: position of the curly tip along the length, 0.1…0.9. */
+  tipAt?: number;
+  /** label: the point the leader line points at; bubble: the tail's tip (box coordinates). */
+  target?: [number, number];
+  /** label: end marker of the leader line. */
+  marker?: HeadType;
+  /** label: frame around the text. */
+  frame?: LabelFrame;
+  /** bubble: width of the tail at its base (px). */
+  tail?: number;
+  /** ring: hand-drawn look, generated from `seed`. */
+  sketch?: boolean;
+  seed?: number;
+  /** block-arrow: shaft thickness as a fraction of the height; head length (px). */
+  shaft?: number;
+  headLen?: number;
+  /** scalebar: the length it stands for, its unit, label position, linked calibration key. */
+  value?: number;
+  unit?: string;
+  labelPos?: LabelPos;
+  ref?: string;
 }
+
+export const BRACE_KINDS = ['curly', 'square', 'round'] as const;
+export const BLOCK_KINDS = ['single', 'double', 'chevron'] as const;
+export const DIRECTIONS = ['left', 'right', 'up', 'down'] as const;
+export const LABEL_FRAMES = ['none', 'outline', 'filled'] as const;
+export type LabelFrame = (typeof LABEL_FRAMES)[number];
+export const LABEL_POSITIONS = ['below', 'above', 'none'] as const;
+export type LabelPos = (typeof LABEL_POSITIONS)[number];
+/** The generated label of a scale bar ("50 µm"; not editable text). */
+export const SCALE_LABEL_ATTR = 'data-ss-scale-label';
+/** Leader line of a label callout (a path in the shape's group). */
+export const LEADER_ATTR = 'data-ss-leader';
 
 /** Theme colours (reveal.js theme variables, white theme values as fallback). */
 export const THEME_COLOURS = [
@@ -105,6 +169,8 @@ export const FIXED_COLOURS = [
 const TEXT_COLOUR = THEME_COLOURS[0].value;
 const ACCENT = THEME_COLOURS[2].value;
 const ON_ACCENT = THEME_COLOURS[3].value;
+const HIGHLIGHT_COLOUR = '#f0e442';
+const RING_COLOUR = '#d55e00';
 export const DEFAULT_STROKE_WIDTH = 4;
 export const DEFAULT_HEAD = 4;
 /** Lines get this much room around their end points in their box (px). */
@@ -127,7 +193,68 @@ export const SHAPE_PRESETS = [
     // bend: relative to the line's length (made absolute on insert)
     params: { v: 1, type: 'line', start: 'none', end: 'triangle', bend: -0.25 },
   },
-] as const satisfies readonly { id: string; label: string; params: ShapeParams }[];
+  // annotations (5c-2)
+  {
+    id: 'brace',
+    label: 'Curly brace',
+    group: 'annotate',
+    params: { v: 1, type: 'brace', kind: 'curly' },
+  },
+  {
+    id: 'bracket',
+    label: 'Square bracket',
+    group: 'annotate',
+    params: { v: 1, type: 'brace', kind: 'square' },
+  },
+  {
+    id: 'label',
+    label: 'Label callout',
+    group: 'annotate',
+    params: { v: 1, type: 'label', marker: 'circle', frame: 'none' },
+  },
+  {
+    id: 'bubble',
+    label: 'Speech bubble',
+    group: 'annotate',
+    params: { v: 1, type: 'bubble', radius: 24, tail: 48 },
+  },
+  { id: 'ring', label: 'Ring', group: 'annotate', params: { v: 1, type: 'ring' } },
+  {
+    id: 'sketch-ring',
+    label: 'Hand-drawn ring',
+    group: 'annotate',
+    params: { v: 1, type: 'ring', sketch: true },
+  },
+  {
+    id: 'block-arrow',
+    label: 'Block arrow',
+    group: 'annotate',
+    params: { v: 1, type: 'block-arrow', kind: 'single', shaft: 0.5 },
+  },
+  {
+    id: 'double-arrow',
+    label: 'Double block arrow',
+    group: 'annotate',
+    params: { v: 1, type: 'block-arrow', kind: 'double', shaft: 0.5 },
+  },
+  {
+    id: 'chevron',
+    label: 'Chevron',
+    group: 'annotate',
+    params: { v: 1, type: 'block-arrow', kind: 'chevron' },
+  },
+  {
+    id: 'scalebar',
+    label: 'Scale bar',
+    group: 'annotate',
+    params: { v: 1, type: 'scalebar', value: 50, unit: 'µm', labelPos: 'below' },
+  },
+] as const satisfies readonly {
+  id: string;
+  label: string;
+  group?: 'annotate';
+  params: ShapeParams;
+}[];
 export type ShapePresetId = (typeof SHAPE_PRESETS)[number]['id'];
 
 // ---- reading / writing ----
@@ -166,6 +293,23 @@ export function readShape(el: Element): ShapeParams | null {
   if (isNum(raw.head)) p.head = clamp(raw.head, 1, 20);
   if (typeof raw.closed === 'boolean') p.closed = raw.closed;
   if (DASH_TYPES.includes(raw.dash as DashType)) p.dash = raw.dash as DashType;
+  const kinds: readonly string[] =
+    p.type === 'brace' ? BRACE_KINDS : p.type === 'block-arrow' ? BLOCK_KINDS : [];
+  if (kinds.includes(raw.kind as string)) p.kind = raw.kind as string;
+  if (DIRECTIONS.includes(raw.dir as Direction)) p.dir = raw.dir as Direction;
+  if (isNum(raw.tipAt)) p.tipAt = clamp(raw.tipAt, 0.1, 0.9);
+  if (isPair(raw.target)) p.target = raw.target;
+  if (HEAD_TYPES.includes(raw.marker as HeadType)) p.marker = raw.marker as HeadType;
+  if (LABEL_FRAMES.includes(raw.frame as LabelFrame)) p.frame = raw.frame as LabelFrame;
+  if (isNum(raw.tail)) p.tail = clamp(raw.tail, 4, 400);
+  if (typeof raw.sketch === 'boolean') p.sketch = raw.sketch;
+  if (isNum(raw.seed)) p.seed = Math.round(raw.seed);
+  if (isNum(raw.shaft)) p.shaft = clamp(raw.shaft, 0.05, 1);
+  if (isNum(raw.headLen)) p.headLen = Math.max(1, raw.headLen);
+  if (isNum(raw.value) && raw.value > 0) p.value = raw.value;
+  if (typeof raw.unit === 'string' && raw.unit.length <= 12) p.unit = raw.unit;
+  if (LABEL_POSITIONS.includes(raw.labelPos as LabelPos)) p.labelPos = raw.labelPos as LabelPos;
+  if (typeof raw.ref === 'string' && /^[\w-]{1,32}$/.test(raw.ref)) p.ref = raw.ref;
   return p;
 }
 
@@ -180,9 +324,37 @@ function writeParams(el: Element, p: ShapeParams) {
   el.setAttribute(SHAPE_ATTR, JSON.stringify(clean));
 }
 
-/** Is the shape an area (fill, text) rather than a line? */
+/** Is the shape an area (can be filled) rather than a line? */
 export function isClosedShape(p: ShapeParams): boolean {
-  return p.type === 'path' ? !!p.closed : p.type !== 'line';
+  switch (p.type) {
+    case 'path':
+      return !!p.closed;
+    case 'ring':
+      return !p.sketch;
+    case 'line':
+    case 'brace':
+    case 'label':
+    case 'highlight':
+      return false;
+    default:
+      return true;
+  }
+}
+
+/** Can the shape hold text (inside, or next to it for braces)? */
+export function shapeHasText(p: ShapeParams): boolean {
+  if (p.type === 'scalebar') return false; // generated label
+  return isClosedShape(p) || p.type === 'label' || p.type === 'brace';
+}
+
+/** Is the shape's text placed outside the shape (braces)? */
+export function isOutsideText(p: ShapeParams): boolean {
+  return p.type === 'brace';
+}
+
+/** Can the shape be turned into an editable path? */
+export function canConvertToPath(p: ShapeParams): boolean {
+  return !['path', 'line', 'label', 'highlight', 'scalebar'].includes(p.type);
 }
 
 export function shapeSvg(el: Element): Element | null {
@@ -284,121 +456,18 @@ export function setShapeStyle(els: Element[], patch: Partial<ShapeStyle>): void 
     writeStyleProps(g, props);
     // Head size and the shortening under the head depend on the stroke width; head colour on the stroke.
     if ('strokeWidth' in patch || 'stroke' in patch) renderShape(el);
+    // A scale bar's label has the bar's colour.
+    else if ('fill' in patch && p.type === 'scalebar') syncScaleLabel(el, p);
   }
-}
-
-// ---- geometry ----
-
-const K = 0.5522847498; // circle arc approximation
-
-function closedAnchors(points: Pt[]): Anchor[] {
-  return points.map(corner);
-}
-
-/** Map points so their bounding box fills 0…w × 0…h. */
-function fitToBox(points: Pt[], w: number, h: number): Pt[] {
-  const xs = points.map((p) => p.x);
-  const ys = points.map((p) => p.y);
-  const x0 = Math.min(...xs);
-  const y0 = Math.min(...ys);
-  const sx = w / (Math.max(...xs) - x0 || 1);
-  const sy = h / (Math.max(...ys) - y0 || 1);
-  return points.map((p) => ({ x: (p.x - x0) * sx, y: (p.y - y0) * sy }));
-}
-
-function ellipseAnchors(cx: number, cy: number, rx: number, ry: number): Anchor[] {
-  return [
-    { x: cx, y: cy - ry, in: { x: cx - K * rx, y: cy - ry }, out: { x: cx + K * rx, y: cy - ry } },
-    { x: cx + rx, y: cy, in: { x: cx + rx, y: cy - K * ry }, out: { x: cx + rx, y: cy + K * ry } },
-    { x: cx, y: cy + ry, in: { x: cx + K * rx, y: cy + ry }, out: { x: cx - K * rx, y: cy + ry } },
-    { x: cx - rx, y: cy, in: { x: cx - rx, y: cy + K * ry }, out: { x: cx - rx, y: cy - K * ry } },
-  ];
-}
-
-/** Largest usable corner radius. */
-export function maxRadius(w: number, h: number): number {
-  return Math.min(w, h) / 2;
-}
-
-/**
- * Anchors of a rectangle with rounded corners. `smoothing` > 0 gives continuous-curvature corners
- * (two cubics per corner meeting on the diagonal; the curve reaches `r·(1+smoothing)` into the
- * edges and joins them without a curvature jump).
- */
-function roundedRect(w: number, h: number, radius: number, smoothing: number): Anchor[] {
-  const reach0 = radius * (1 + smoothing);
-  const limit = maxRadius(w, h);
-  const scale = reach0 > limit ? limit / reach0 : 1;
-  const r = radius * scale;
-  const reach = reach0 * scale;
-  if (r <= 0.01)
-    return closedAnchors([
-      { x: 0, y: 0 },
-      { x: w, y: 0 },
-      { x: w, y: h },
-      { x: 0, y: h },
-    ]);
-  // Corners clockwise from the top right: corner point, direction along the incoming edge (u)
-  // and along the outgoing edge (v).
-  const corners: [Pt, Pt, Pt][] = [
-    [
-      { x: w, y: 0 },
-      { x: 1, y: 0 },
-      { x: 0, y: 1 },
-    ],
-    [
-      { x: w, y: h },
-      { x: 0, y: 1 },
-      { x: -1, y: 0 },
-    ],
-    [
-      { x: 0, y: h },
-      { x: -1, y: 0 },
-      { x: 0, y: -1 },
-    ],
-    [
-      { x: 0, y: 0 },
-      { x: 0, y: -1 },
-      { x: 1, y: 0 },
-    ],
-  ];
-  // Local frame: a point (a, b) = C − a·u + b·v.
-  const at = (c: Pt, u: Pt, v: Pt, a: number, b: number): Pt => ({
-    x: c.x - a * u.x + b * v.x,
-    y: c.y - a * u.y + b * v.y,
-  });
-  const out: Anchor[] = [];
-  for (const [c, u, v] of corners) {
-    if (smoothing <= 0) {
-      // Circular arc: one cubic.
-      out.push({ ...at(c, u, v, r, 0), in: at(c, u, v, r, 0), out: at(c, u, v, r - K * r, 0) });
-      out.push({ ...at(c, u, v, 0, r), in: at(c, u, v, 0, r - K * r), out: at(c, u, v, 0, r) });
-      continue;
-    }
-    const m = r - r / Math.SQRT2; // the middle point (on the circle of radius r), both coordinates
-    const p2 = 2 * m; // handle into the middle point, on the edge line (zero curvature at the start)
-    const p1 = (reach + p2) / 2;
-    out.push({ ...at(c, u, v, reach, 0), in: at(c, u, v, reach, 0), out: at(c, u, v, p1, 0) });
-    out.push({ ...at(c, u, v, m, m), in: at(c, u, v, p2, 0), out: at(c, u, v, 0, p2) });
-    out.push({ ...at(c, u, v, 0, reach), in: at(c, u, v, 0, p1), out: at(c, u, v, 0, reach) });
-  }
-  return out;
-}
-
-function polygonPoints(n: number, inner?: number): Pt[] {
-  const count = inner === undefined ? n : n * 2;
-  const pts: Pt[] = [];
-  for (let i = 0; i < count; i++) {
-    const a = -Math.PI / 2 + (i * 2 * Math.PI) / count;
-    const r = inner !== undefined && i % 2 ? inner : 1;
-    pts.push({ x: r * Math.cos(a), y: r * Math.sin(a) });
-  }
-  return pts;
 }
 
 export interface ShapeGeometry {
   body: string;
   heads: { d: string; filled: boolean }[];
+  /** Leader line of a label callout. */
+  leader?: string;
+  /** Inline fill of the body path (label frame); undefined = leave it, null = remove it. */
+  bodyFill?: string | null;
 }
 
 /** Default end points of a line in a w × h box: corner to corner inside the padding. */
@@ -408,79 +477,6 @@ function lineEnds(p: ShapeParams, w: number, h: number): { from: Pt; to: Pt } {
   return { from, to };
 }
 
-const norm = (v: Pt): Pt => {
-  const l = Math.hypot(v.x, v.y);
-  return l ? { x: v.x / l, y: v.y / l } : { x: 1, y: 0 };
-};
-
-/** The control points of a (possibly bent) line as a cubic. */
-export function lineCurve(from: Pt, to: Pt, bend = 0): [Pt, Pt, Pt, Pt] {
-  const d = { x: to.x - from.x, y: to.y - from.y };
-  const n = norm({ x: d.y, y: -d.x });
-  const q = { x: (from.x + to.x) / 2 + n.x * bend, y: (from.y + to.y) / 2 + n.y * bend };
-  const c1 = { x: from.x + (2 / 3) * (q.x - from.x), y: from.y + (2 / 3) * (q.y - from.y) };
-  const c2 = { x: to.x + (2 / 3) * (q.x - to.x), y: to.y + (2 / 3) * (q.y - to.y) };
-  return [from, c1, c2, to];
-}
-
-/** The bend control point (on the curve's middle) for a handle. */
-export function bendPoint(from: Pt, to: Pt, bend = 0): Pt {
-  const [p0, c1, c2, p3] = lineCurve(from, to, bend);
-  return {
-    x: (p0.x + 3 * c1.x + 3 * c2.x + p3.x) / 8,
-    y: (p0.y + 3 * c1.y + 3 * c2.y + p3.y) / 8,
-  };
-}
-
-/** Bend for which the curve's middle passes through `p` (inverse of {@link bendPoint}). */
-export function bendThrough(from: Pt, to: Pt, p: Pt): number {
-  const d = { x: to.x - from.x, y: to.y - from.y };
-  const n = norm({ x: d.y, y: -d.x });
-  const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
-  // The curve's middle (a quadratic's midpoint) is mid + bend·n / 2.
-  return ((p.x - mid.x) * n.x + (p.y - mid.y) * n.y) / 0.5;
-}
-
-function head(
-  type: HeadType,
-  tip: Pt,
-  dir: Pt,
-  len: number,
-): { d: string; filled: boolean; cut: number } | null {
-  const n = { x: -dir.y, y: dir.x };
-  const pt = (a: number, b: number): Pt => ({
-    x: tip.x + dir.x * a + n.x * b,
-    y: tip.y + dir.y * a + n.y * b,
-  });
-  switch (type) {
-    case 'triangle':
-      return {
-        d: pathData(closedAnchors([pt(0, 0), pt(-len, len * 0.45), pt(-len, -len * 0.45)]), true),
-        filled: true,
-        cut: len * 0.7,
-      };
-    case 'open':
-      return {
-        d: pathData([pt(-len, len * 0.5), pt(0, 0), pt(-len, -len * 0.5)].map(corner)),
-        filled: false,
-        cut: 0,
-      };
-    case 'circle': {
-      const r = len * 0.3;
-      return { d: pathData(ellipseAnchors(tip.x, tip.y, r, r), true), filled: true, cut: r };
-    }
-    case 'bar':
-      return {
-        d: pathData([pt(0, len * 0.4), pt(0, -len * 0.4)].map(corner)),
-        filled: false,
-        cut: 0,
-      };
-    default:
-      return null;
-  }
-}
-
-/** Geometry of a parametric shape in a w × h box (`strokeWidth` sizes arrowheads). */
 export function shapeGeometry(
   p: ShapeParams,
   w: number,
@@ -554,8 +550,92 @@ export function shapeGeometry(
       return { body, heads: heads.map(({ d, filled }) => ({ d, filled })) };
     }
     case 'path':
+    case 'highlight':
       return { body: '', heads: [] };
+    case 'brace':
+      return {
+        body: pathData(
+          braceAnchors(
+            (p.kind as BraceKind | undefined) ?? 'curly',
+            p.dir ?? 'left',
+            w,
+            h,
+            p.tipAt,
+          ),
+        ),
+        heads: [],
+      };
+    case 'bubble':
+      return {
+        body: pathData(
+          bubbleAnchors(w, h, p.radius ?? 24, p.tail ?? 48, ptOf(p.target, defaultTip(w, h))),
+          true,
+        ),
+        heads: [],
+      };
+    case 'ring':
+      return {
+        body: p.sketch
+          ? pathData(sketchRingAnchors(w, h, p.seed ?? 1))
+          : pathData(ellipseAnchors(w / 2, h / 2, w / 2, h / 2), true),
+        heads: [],
+      };
+    case 'block-arrow':
+      return {
+        body: pathData(
+          blockArrowAnchors(
+            (p.kind as BlockArrowKind | undefined) ?? 'single',
+            w,
+            h,
+            p.shaft,
+            p.headLen,
+          ),
+          true,
+        ),
+        heads: [],
+      };
+    case 'scalebar':
+      return { body: pathData(roundedRect(w, h, 0, 0), true), heads: [] };
+    case 'label': {
+      const frame = p.frame ?? 'none';
+      const body = frame === 'none' ? '' : pathData(roundedRect(w, h, Math.min(8, h / 2), 0), true);
+      const target = ptOf(p.target, { x: -80, y: h + 80 });
+      const start = nearestOnBox(w, h, target);
+      const heads: ShapeGeometry['heads'] = [];
+      let leader = '';
+      if (start) {
+        const u = norm({ x: target.x - start.x, y: target.y - start.y });
+        const len = (p.head ?? DEFAULT_HEAD) * Math.max(strokeWidth, 1);
+        const hd = head(p.marker ?? 'circle', target, u, len);
+        const tip = hd ? { x: target.x - u.x * hd.cut, y: target.y - u.y * hd.cut } : target;
+        if (hd) heads.push({ d: hd.d, filled: hd.filled });
+        leader = pathData([corner(start), corner(tip)]);
+      }
+      return {
+        body,
+        heads,
+        leader,
+        bodyFill: frame === 'filled' ? THEME_COLOURS[3].value : null,
+      };
+    }
   }
+}
+
+const ptOf = (pair: [number, number] | undefined, fallback: Pt): Pt =>
+  pair ? { x: pair[0], y: pair[1] } : fallback;
+
+/** Default tip of a bubble's tail: below its lower left part. */
+function defaultTip(w: number, h: number): Pt {
+  return { x: w * 0.25, y: h + Math.min(80, Math.max(24, h * 0.5)) };
+}
+
+/**
+ * A point (box coordinates) after a resize from oldW × oldH to w × h: inside, it scales; outside,
+ * it keeps its distance from the nearest edge (tails and leader targets stay outside).
+ */
+function followBox(p: [number, number], oldW: number, oldH: number, w: number, h: number) {
+  const f = (c: number, o: number, n: number) => (c < 0 ? c : c > o ? c + (n - o) : (c * n) / o);
+  return [f(p[0], oldW, w), f(p[1], oldH, h)] as [number, number];
 }
 
 // ---- rendering ----
@@ -585,7 +665,7 @@ export function renderShape(el: Element): void {
   let body = bodyPath(g);
   if (!body) body = svgChild(g, 'path', { d: '' });
   const style = readShapeStyle(el);
-  if (p.type === 'path') {
+  if (p.type === 'path' || p.type === 'highlight') {
     const parsed = parsePath(body.getAttribute('d') ?? '');
     if (parsed && resized) {
       const scaled = mapAnchors(parsed.anchors, (q) => ({ x: q.x * sx, y: q.y * sy }));
@@ -597,9 +677,20 @@ export function renderShape(el: Element): void {
       p.to = [p.to[0] * sx, p.to[1] * sy];
       writeParams(el, p);
     }
+    if ((p.type === 'label' || p.type === 'bubble') && resized && p.target && old) {
+      p.target = followBox(p.target, old.w, old.h, w, h);
+      writeParams(el, p);
+    }
     const geo = shapeGeometry(p, w, h, style.strokeWidth);
     body.setAttribute('d', geo.body);
-    for (const old of Array.from(g.querySelectorAll(`[${HEAD_ATTR}]`))) old.remove();
+    if (geo.bodyFill !== undefined) setOwnColour(body, 'fill', geo.bodyFill);
+    for (const old of Array.from(g.querySelectorAll(`[${HEAD_ATTR}], [${LEADER_ATTR}]`))) {
+      old.remove();
+    }
+    if (geo.leader) {
+      const leader = svgChild(g, 'path', { d: geo.leader });
+      leader.setAttribute(LEADER_ATTR, '');
+    }
     // A per-slide layer stroke colour (svg-layers) also colours new heads.
     const layerStroke = layerStrokeOf(g);
     for (const hd of geo.heads) {
@@ -619,6 +710,81 @@ export function renderShape(el: Element): void {
     }
   }
   svg.setAttribute('viewBox', `0 0 ${round(w)} ${round(h)}`);
+  const text = shapeText(el);
+  if (text && isOutsideText(p)) writeStyleProps(text, outsideTextProps(p));
+  if (p.type === 'scalebar') syncScaleLabel(el, p);
+}
+
+/**
+ * Set an element's own inline colour, or its remembered original while a per-slide layer state
+ * overrides it (`data-ss-orig-*`, svg-layers).
+ */
+function setOwnColour(el: Element, prop: 'fill' | 'stroke', value: string | null) {
+  const orig = `data-ss-orig-${prop}`;
+  if (el.hasAttribute(orig)) el.setAttribute(orig, value ?? '');
+  else writeStyleProps(el, { [prop]: value });
+}
+
+/** Position of a brace's text: outside, next to the tip. */
+function outsideTextProps(p: ShapeParams): Record<string, string | null> {
+  const t = `${round((p.kind ?? 'curly') === 'curly' ? (p.tipAt ?? 0.5) * 100 : 50)}%`;
+  const base = {
+    inset: null,
+    left: null,
+    right: null,
+    top: null,
+    bottom: null,
+    transform: null,
+    'white-space': 'nowrap',
+  };
+  switch (p.dir ?? 'left') {
+    case 'right':
+      return { ...base, left: '100%', top: t, transform: 'translateY(-50%)' };
+    case 'up':
+      return { ...base, bottom: '100%', left: t, transform: 'translateX(-50%)' };
+    case 'down':
+      return { ...base, top: '100%', left: t, transform: 'translateX(-50%)' };
+    default:
+      return { ...base, right: '100%', top: t, transform: 'translateY(-50%)' };
+  }
+}
+
+/** "50 µm" (value with at most 3 significant digits, non-breaking space). */
+export function scaleLabelText(value: number, unit: string): string {
+  const v = Number(value.toPrecision(3));
+  return unit ? `${v}\u00a0${unit}` : String(v);
+}
+
+/** Create, update or remove a scale bar's generated label. */
+function syncScaleLabel(el: Element, p: ShapeParams) {
+  let label = Array.from(el.children).find((c) => c.hasAttribute(SCALE_LABEL_ATTR)) ?? null;
+  const pos = p.labelPos ?? 'below';
+  if (pos === 'none') {
+    label?.remove();
+    return;
+  }
+  if (!label) {
+    label = el.ownerDocument.createElement('div');
+    label.setAttribute(SCALE_LABEL_ATTR, '');
+    label.setAttribute(
+      'style',
+      `position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 0.75em; line-height: 1.2; color: ${TEXT_COLOUR}`,
+    );
+    el.append(label);
+  }
+  writeStyleProps(
+    label,
+    pos === 'above'
+      ? { top: null, bottom: '100%', 'padding-top': null, 'padding-bottom': '0.15em' }
+      : { bottom: null, top: '100%', 'padding-bottom': null, 'padding-top': '0.15em' },
+  );
+  // Same colour as the bar (its fill); the theme text colour when the bar has none.
+  const g = shapeGroup(el);
+  const fill = g ? readStyleProps(g, ['fill']).fill : undefined;
+  const colour = fill && fill !== 'none' ? fill : TEXT_COLOUR;
+  if (readStyleProps(label, ['color']).color !== colour) writeStyleProps(label, { color: colour });
+  const text = scaleLabelText(p.value ?? 50, p.unit ?? 'µm');
+  if (label.textContent !== text) label.textContent = text;
 }
 
 /** The stroke colour of the group's per-slide layer state (`data-ss-state`), if any. */
@@ -651,6 +817,26 @@ export interface ShapeBox {
 const TEXT_STYLE = (color: string) =>
   `position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0.4em; color: ${color}`;
 
+/** The default style of a new shape's group. */
+function defaultGroupStyle(p: ShapeParams): string {
+  const w = DEFAULT_STROKE_WIDTH;
+  const lines = 'stroke-linejoin: round; stroke-linecap: round';
+  switch (p.type) {
+    case 'ring':
+      return `fill: none; stroke: ${RING_COLOUR}; stroke-width: 6; ${lines}`;
+    case 'highlight':
+      return `fill: none; stroke: ${HIGHLIGHT_COLOUR}; stroke-width: 28; opacity: 0.45; ${lines}`;
+    case 'label':
+      return `fill: none; stroke: ${TEXT_COLOUR}; stroke-width: 3; ${lines}`;
+    case 'scalebar':
+      return `fill: ${TEXT_COLOUR}; stroke: none; stroke-width: ${w}`;
+    default:
+      return isClosedShape(p)
+        ? `fill: ${ACCENT}; stroke: none; stroke-width: ${w}; stroke-linejoin: round`
+        : `fill: none; stroke: ${TEXT_COLOUR}; stroke-width: ${w}; ${lines}`;
+  }
+}
+
 /**
  * A new shape element (not inserted). `prefix` = its SVG id prefix (`chooseSvgPrefix`). Closed
  * shapes are filled with the theme accent; lines and open paths are stroked in the text colour.
@@ -677,16 +863,12 @@ export function createShape(
   svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
   svg.setAttribute(
     'style',
-    'position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible',
+    `position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible${
+      p.type === 'highlight' ? '; mix-blend-mode: multiply' : ''
+    }`,
   );
   el.append(svg);
-  const closed = isClosedShape(p);
-  const g = svgChild(svg, 'g', {
-    id: `${prefix}-shape`,
-    style: closed
-      ? `fill: ${ACCENT}; stroke: none; stroke-width: ${DEFAULT_STROKE_WIDTH}; stroke-linejoin: round`
-      : `fill: none; stroke: ${TEXT_COLOUR}; stroke-width: ${DEFAULT_STROKE_WIDTH}; stroke-linejoin: round; stroke-linecap: round`,
-  });
+  const g = svgChild(svg, 'g', { id: `${prefix}-shape`, style: defaultGroupStyle(p) });
   svgChild(g, 'path', { d });
   renderShape(el);
   return el;
@@ -715,6 +897,20 @@ export function createPathShape(
     writeStyleProps(g, { 'stroke-linecap': 'round' });
   }
   return el;
+}
+
+/**
+ * A highlighter stroke from anchors in canvas coordinates: like a path shape, with room for the
+ * wide stroke around the centre line.
+ */
+export function createHighlightShape(doc: Document, anchors: Anchor[], prefix: string): Element {
+  const pad = 14;
+  const b = anchorBounds(anchors);
+  const left = Math.round(b.x - pad);
+  const top = Math.round(b.y - pad);
+  const box = { left, top, width: Math.round(b.w + 2 * pad), height: Math.round(b.h + 2 * pad) };
+  const local = mapAnchors(anchors, (q) => ({ x: q.x - left, y: q.y - top }));
+  return createShape(doc, { v: 1, type: 'highlight' }, box, prefix, pathData(local));
 }
 
 /** Box (canvas px) and box-relative end points for a line between two canvas points. */
@@ -797,7 +993,32 @@ export function createFromPreset(
   }
   if (params.type === 'squircle')
     params.radius = Math.round(Math.min(box.width, box.height) * 0.22);
-  return createShape(doc, params, box, prefix);
+  const b = { ...box };
+  switch (params.type) {
+    case 'brace':
+      params.dir = box.height >= box.width ? 'left' : 'down';
+      break;
+    case 'ring':
+      if (params.sketch) params.seed = 1 + Math.floor(Math.random() * 1e6);
+      break;
+    case 'block-arrow':
+      params.headLen = Math.round(
+        Math.min(box.height * (params.kind === 'chevron' ? 0.5 : 0.9), box.width * 0.4),
+      );
+      break;
+    case 'scalebar':
+      b.height = box.height <= 40 ? Math.max(2, box.height) : 8;
+      break;
+    case 'label': {
+      // `line.from` = the point the leader points at (canvas px).
+      const t = line?.from ?? { x: box.left - 120, y: box.top + box.height + 100 };
+      params.target = [round(t.x - box.left), round(t.y - box.top)];
+      break;
+    }
+  }
+  const el = createShape(doc, params, b, prefix);
+  if (params.type === 'label') ensureShapeText(el).setAttribute('data-placeholder', 'Label');
+  return el;
 }
 
 /**
@@ -833,8 +1054,11 @@ export function setShapePath(el: Element, d: string): void {
 /** Turn a parametric closed shape into an editable path (same look). */
 export function convertToPath(el: Element): boolean {
   const p = readShape(el);
-  if (!p || p.type === 'path' || p.type === 'line') return false;
-  writeParams(el, { v: 1, type: 'path', closed: true, dash: p.dash });
+  const g = shapeGroup(el);
+  const body = g && bodyPath(g);
+  const parsed = body && parsePath(body.getAttribute('d') ?? '');
+  if (!p || !canConvertToPath(p) || !parsed) return false;
+  writeParams(el, { v: 1, type: 'path', closed: parsed.closed, dash: p.dash });
   return true;
 }
 
@@ -853,13 +1077,18 @@ export function ensureShapeText(el: Element): Element {
   const text = el.ownerDocument.createElement('div');
   text.setAttribute(SHAPE_TEXT_ATTR, '');
   const p = readShape(el);
-  text.setAttribute('style', TEXT_STYLE(p && isClosedShape(p) ? ON_ACCENT : TEXT_COLOUR));
+  const filled = !!p && isClosedShape(p) && readShapeStyle(el).fill !== null;
+  text.setAttribute('style', TEXT_STYLE(filled ? ON_ACCENT : TEXT_COLOUR));
+  if (p && isOutsideText(p)) {
+    writeStyleProps(text, { ...outsideTextProps(p), padding: '0.2em 0.4em' });
+  }
   el.append(text);
   return text;
 }
 
 /** Remove the text element when it is empty. */
 export function pruneShapeText(el: Element): void {
+  if (readShape(el)?.type === 'label') return; // a label callout always keeps its text
   const text = shapeText(el);
   if (text && !(text.textContent ?? '').trim() && !text.querySelector('img, svg, math'))
     text.remove();

@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { makePdf, makeTiff } from '../../../tests/fixtures/make-files';
 import {
   chmodSync,
   existsSync,
@@ -16,6 +18,15 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { loadConfig } from '../src/config';
 import { versionOf } from '../src/deck-files';
+
+const hasPoppler = (() => {
+  try {
+    execFileSync('pdftocairo', ['-v'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 const dirs: string[] = [];
 function tempDir(prefix = 'slidesmith-deck-'): string {
@@ -393,6 +404,42 @@ describe('assets', () => {
     expect((await upload(app, 'a.png', PNG, { origin: 'https://evil.example' })).statusCode).toBe(
       403,
     );
+  });
+
+  it('keeps TIFF and PDF originals (magic bytes checked)', async () => {
+    const dir = tempDir();
+    const app = await appFor(dir);
+    expect((await upload(app, 'cells.tif', makeTiff(4, 2, 2))).json()).toMatchObject({
+      path: 'assets/cells.tif',
+    });
+    expect((await upload(app, 'fig.pdf', makePdf())).json()).toMatchObject({
+      path: 'assets/fig.pdf',
+    });
+    expect((await upload(app, 'fake.tiff', PNG)).statusCode).toBe(400);
+    expect((await upload(app, 'fake.pdf', PNG)).statusCode).toBe(400);
+    const pdf = await app.inject({ url: '/deck/assets/fig.pdf' });
+    expect(pdf.headers['content-security-policy']).toContain('sandbox');
+  });
+
+  it('converts a PDF page to SVG (or explains that poppler is missing)', async () => {
+    const dir = tempDir();
+    const app = await appFor(dir);
+    await upload(app, 'fig.pdf', makePdf(2));
+    const convert = (body: object) =>
+      app.inject({ method: 'POST', url: '/api/assets/pdf-to-svg', payload: body });
+    expect((await convert({ path: '../x.pdf' })).statusCode).toBe(400);
+    expect((await convert({ path: 'assets/none.pdf' })).statusCode).toBe(404);
+    const info = await convert({ path: 'assets/fig.pdf' });
+    if (!hasPoppler) {
+      expect(info.statusCode).toBe(501);
+      expect(info.json().message).toContain('poppler');
+      return;
+    }
+    expect(info.json()).toEqual({ pages: 2 });
+    const res = await convert({ path: 'assets/fig.pdf', page: 2 });
+    expect(res.json()).toEqual({ pages: 2, path: 'assets/fig-p2.svg' });
+    expect(readFileSync(join(dir, 'assets/fig-p2.svg'), 'utf8')).toMatch(/<svg[\s\S]*<\/svg>/);
+    expect((await convert({ path: 'assets/fig.pdf', page: 3 })).statusCode).toBe(400);
   });
 
   it('serves SVG files from the deck with a sandboxing CSP', async () => {

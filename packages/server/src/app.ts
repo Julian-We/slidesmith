@@ -16,6 +16,7 @@ import {
   writeDeckSource,
 } from './deck-files';
 import { deleteTemplate, listTemplates, saveTemplate } from './template-files';
+import { pdfToSvg } from './pdf';
 
 export interface DeckStatus {
   /** Path shown to the user (the host folder when started by the launcher). */
@@ -70,6 +71,7 @@ function sendDeckError(reply: FastifyReply, err: unknown) {
       'bad-asset': 400,
       'bad-template': 400,
       'not-found': 404,
+      'no-tool': 501,
     }[err.code];
     const extra = 'version' in err ? { version: (err as { version: unknown }).version } : {};
     return reply.code(status).send({ error: err.code, message: err.message, ...extra });
@@ -264,6 +266,18 @@ export async function buildApp(config: Config, opts: { logger?: boolean } = {}) 
     }
   });
 
+  // PDF → SVG (pdftocairo). Without a page, a PDF with several pages only reports its page count.
+  app.post('/api/assets/pdf-to-svg', async (request, reply) => {
+    const body = request.body as { path?: unknown; page?: unknown } | null;
+    const path = typeof body?.path === 'string' ? body.path : '';
+    const page = typeof body?.page === 'number' ? body.page : undefined;
+    try {
+      return await pdfToSvg(config, path, page);
+    } catch (err) {
+      return sendDeckError(reply, err);
+    }
+  });
+
   app.post('/api/deck/lib', async (_request, reply) => {
     try {
       return await ensureLib(config);
@@ -285,7 +299,7 @@ export async function buildApp(config: Config, opts: { logger?: boolean } = {}) 
     // SVG files run scripts when opened directly. Deck files share the editor's origin, so an SVG
     // opened at /deck/… must not run scripts (as <img> it never does).
     setHeaders: (res, path) => {
-      if (path.toLowerCase().endsWith('.svg')) {
+      if (/\.(svg|pdf)$/i.test(path)) {
         res.header(
           'content-security-policy',
           "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",

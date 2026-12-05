@@ -403,6 +403,7 @@ export function startFreehand(
   surface: Surface,
   windows: Window[],
   done: (points: Pt[] | null) => void,
+  opts: { straightWithShift?: boolean } = {},
 ): CanvasTool {
   const win = surface.win;
   const overlay = new Overlay(surface.host);
@@ -418,18 +419,22 @@ export function startFreehand(
     e.preventDefault();
     e.stopPropagation();
     const points: Pt[] = [surface.map().toLocal(e.clientX, e.clientY)];
+    let straight = false;
     const onMove = (ev: MouseEvent) => {
       const map = surface.map();
       const p = map.toLocal(ev.clientX, ev.clientY);
+      straight = !!opts.straightWithShift && ev.shiftKey;
       const last = points[points.length - 1]!;
       if (Math.hypot(p.x - last.x, p.y - last.y) * map.unit < 1.5) return;
       points.push(p);
       overlay.clear();
-      drawPath(overlay, pathData(points.map((q) => ({ ...q, in: q, out: q }))), map.unit);
+      const shown = straight ? [points[0]!, p] : points;
+      drawPath(overlay, pathData(shown.map((q) => ({ ...q, in: q, out: q }))), map.unit);
     };
     const onUp = () => {
       win.removeEventListener('mousemove', onMove, true);
       win.removeEventListener('mouseup', onUp, true);
+      if (straight && points.length > 2) points.splice(1, points.length - 2);
       const map = surface.map();
       const xs = points.map((q) => q.x);
       const ys = points.map((q) => q.y);
@@ -445,6 +450,65 @@ export function startFreehand(
     return true;
   });
   const offMouse = captureMouse(win, onDown);
+  const cleanup = () => {
+    offMouse();
+    offKeys();
+    overlay.remove();
+    surface.dispose?.();
+  };
+  return { end: () => finish(null) };
+}
+
+/**
+ * Measure a distance: click two points (Shift: 45° steps); `done` gets them (surface units), or
+ * null when cancelled (Esc).
+ */
+export function startMeasure(
+  surface: Surface,
+  windows: Window[],
+  done: (r: { from: Pt; to: Pt } | null) => void,
+): CanvasTool {
+  const win = surface.win;
+  const overlay = new Overlay(surface.host);
+  let from: Pt | null = null;
+  let finished = false;
+  const finish = (r: { from: Pt; to: Pt } | null) => {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    done(r);
+  };
+  const point = (e: MouseEvent) => {
+    const p = surface.map().toLocal(e.clientX, e.clientY);
+    return from && e.shiftKey ? snap45(from, p) : p;
+  };
+  const onDown = (e: MouseEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const p = point(e);
+    if (!from) from = p;
+    else if (Math.hypot(p.x - from.x, p.y - from.y) > 0.5) finish({ from, to: p });
+  };
+  const onMove = (e: MouseEvent) => {
+    if (!from) return;
+    const p = point(e);
+    const { unit } = surface.map();
+    overlay.clear();
+    drawPath(overlay, `M ${from.x} ${from.y} L ${p.x} ${p.y}`, unit);
+    drawAnchors(
+      overlay,
+      [from, p].map((q) => ({ ...q, in: q, out: q })),
+      unit,
+      false,
+    );
+  };
+  const offKeys = onKeys(windows, (e) => {
+    if (e.key !== 'Escape') return false;
+    finish(null);
+    return true;
+  });
+  const offMouse = captureMouse(win, onDown, onMove);
   const cleanup = () => {
     offMouse();
     offKeys();

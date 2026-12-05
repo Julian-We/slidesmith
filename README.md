@@ -41,6 +41,22 @@ The sidebar on the right (toggle: "Inspector" in the toolbar) has four tabs:
   colour or image. "Number style: Plain" shows the slide number in the theme's colours; it is a
   marked block in `theme/custom.css` that you can adjust in the Custom CSS editor.
 
+Number fields apply every click on their arrow buttons (or ArrowUp/ArrowDown) right away;
+typed values apply on Enter or when you leave the field.
+
+### Images and arranging
+
+- **Images**: toolbar Image, drag and drop, or paste. PNG, JPEG, GIF, WebP, AVIF and SVG are
+  used as they are. **TIFF** files are converted to PNG (only Safari can show TIFF); the
+  original stays in `assets/`, and an ImageJ/Fiji calibration (e.g. µm per pixel) sets the
+  image scale, so scale bars work right away. An image that already points to a `.tif` shows
+  "Convert to PNG" in Design. **PDF** files (e.g. a figure exported from Affinity) are
+  converted to SVG, so they stay sharp; for a PDF with several pages you pick one. PDFs keep no
+  layer names, so for animating parts of a figure export it as SVG.
+- **Option-drag** (Alt on Linux) an object to drag a copy; the original stays in place.
+- **Shift while resizing** keeps the aspect ratio. Images and SVGs always keep it; type W/H in
+  Design to distort one.
+
 Edit HTML, Custom CSS and the code editor open in the same place. In Edit HTML, **Format** puts
 each element on its own line (text inside paragraphs and code stays as it is).
 
@@ -174,6 +190,30 @@ Shapes are SVG, so everything in "SVG figures and animation" works for them too:
 use Inspector → Animate (its layer is "shape"), the per-slide layer state, and auto-animate
 morphs between slides. They are plain HTML/SVG with inline styles and look the same without
 slidesmith.
+
+### Annotations and scale bars
+
+The **Annotate** part of Shape ▾ has shapes for marking up figures:
+
+- **Curly brace / square bracket**: drag a box; Design → Shape sets the kind (curly, square, round)
+  and the side it points to. Drag the orange handle to move a curly brace's tip. Double-click to
+  add a label next to the tip.
+- **Label callout**: drag from the point you want to annotate to where the text should go, then
+  type. The orange handle moves the point; the marker (dot, arrow, none) and an optional frame
+  are in Design → Shape.
+- **Speech bubble**: a rounded box with a tail; drag the tail's tip.
+- **Highlighter**: draw over text or a figure; it stays see-through (Shift: straight stroke).
+- **Ring / Hand-drawn ring**: circle something. "Redraw" gives a hand-drawn ring a new shape.
+- **Block arrow, double block arrow, chevron**: drag the orange handle to change the shaft and
+  head; rotate the shape to point it elsewhere.
+
+**Scale bars**: select a microscopy image (or an inline SVG), Design → Image scale → **Set
+scale…**, click both ends of something whose length you know and type it (e.g. `100` `µm`). A
+**Scale bar** drawn on the image is then linked to it: type its length (e.g. 50 µm) and the bar
+gets the right size; when you resize the image, the bar follows. Dragging a linked bar's end picks
+a round value (1, 2, 5, 10…). nm, µm, mm, cm, m and km convert between each other. A scale bar
+that isn't on a calibrated image is a plain bar: you size it yourself and its length only sets the
+label.
 
 ### AI features (optional)
 

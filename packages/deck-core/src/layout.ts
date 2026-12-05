@@ -3,6 +3,7 @@
  * stored as inline `position:absolute; left/top/width[/height]`, rotation as
  * `transform: rotate(Ndeg)` and stacking as `z-index`.
  */
+import { rekeyScale } from './scale';
 import { readStyleProps, writeStyleProps } from './style';
 import { chooseSvgPrefix, isInlineSvg, reprefixSvg, uniquifySvgDefs } from './svg-import';
 import { isShape, renderShape } from './shapes';
@@ -307,6 +308,8 @@ export function duplicateElement(el: Element): Element {
     renameIds(copy, doc, slide ?? undefined, { keepSvgIds: nested.length > 0 });
   }
   el.after(copy);
+  // A copied calibration gets its own key (scale bars stay linked to the original).
+  rekeyScale(copy);
   for (const svg of [copy, ...Array.from(copy.querySelectorAll('svg[data-ss-svg]'))]) {
     if (isInlineSvg(svg)) uniquifySvgDefs(svg, doc);
   }

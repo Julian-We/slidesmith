@@ -24,12 +24,12 @@ import { Inspector } from './inspector/Inspector';
 import { SlideList } from './SlideList';
 import type { ShapeTool } from './ShapeMenu';
 import { Toolbar, type Panel } from './Toolbar';
+import { IMAGE_ACCEPT, isImportableImage } from '../image-import';
+import { PdfPageDialog } from './PdfPageDialog';
 
 const HtmlEditor = lazy(() => import('./HtmlEditor'));
 const CssEditor = lazy(() => import('./CssEditor'));
 const CodePanel = lazy(() => import('./CodePanel'));
-
-const IMAGE_TYPES = 'image/png,image/jpeg,image/gif,image/webp,image/avif,image/svg+xml';
 
 type AddWhere = { after: number[] } | { below: number[] };
 
@@ -95,6 +95,17 @@ export function Editor({ session, snap }: Props) {
   const placeholderInput = useRef<HTMLInputElement>(null);
   /** `withPlugin('svgAnim', …)` for the stable animation actions below. */
   const withSvgAnimRef = useRef<(then: () => void) => void>((then) => then());
+
+  const [pdfAsk, setPdfAsk] = useState<{
+    name: string;
+    pages: number;
+    resolve: (page: number | null) => void;
+  } | null>(null);
+  useEffect(() => {
+    session.setPdfPageChooser(
+      (pages, name) => new Promise((resolve) => setPdfAsk({ name, pages, resolve })),
+    );
+  }, [session]);
 
   const addImages = (files: File[], at?: { x: number; y: number }) => {
     setUploadError(null);
@@ -310,6 +321,8 @@ export function Editor({ session, snap }: Props) {
         controllerRef.current?.selection.setFragment(effect, oneByOne),
       restack: (order) => controllerRef.current?.selection.restack(order),
       select: (els) => controllerRef.current?.selection.select(els),
+      setScale: (el, unit, value, distance) =>
+        controllerRef.current?.selection.setScale(el, unit, value, distance),
     }),
     [],
   );
@@ -356,7 +369,7 @@ export function Editor({ session, snap }: Props) {
       <input
         ref={placeholderInput}
         type="file"
-        accept={IMAGE_TYPES}
+        accept={IMAGE_ACCEPT}
         hidden
         data-testid="placeholder-image-input"
         onChange={(e) => {
@@ -389,9 +402,7 @@ export function Editor({ session, snap }: Props) {
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
-              const files = Array.from(e.dataTransfer.files).filter((f) =>
-                f.type.startsWith('image/'),
-              );
+              const files = Array.from(e.dataTransfer.files).filter(isImportableImage);
               if (files.length) addImages(files);
             }}
           >
@@ -446,6 +457,7 @@ export function Editor({ session, snap }: Props) {
             onHighlightLayer={highlightLayer}
             onMakeAnimatable={makeAnimatable}
             onEditShapePoints={(el) => controllerRef.current?.editShapePoints(el)}
+            onMeasureScale={(done) => controllerRef.current?.measureScale(done) ?? false}
             pointsShape={pointsShape}
           />
         )}
@@ -521,6 +533,16 @@ export function Editor({ session, snap }: Props) {
           })()}
           onClose={() => setSaveTemplate(null)}
           onSaved={() => setSaveTemplate(null)}
+        />
+      )}
+      {pdfAsk && (
+        <PdfPageDialog
+          name={pdfAsk.name}
+          pages={pdfAsk.pages}
+          onDone={(page) => {
+            pdfAsk.resolve(page);
+            setPdfAsk(null);
+          }}
         />
       )}
     </div>

@@ -1,18 +1,26 @@
 import { useState, type ReactNode } from 'react';
 import { FIXED_COLOURS, THEME_COLOURS, isValidColor } from '@slidesmith/deck-core';
+import { withMergeHint } from '../../session/merge-hint';
 
-/** A number field that commits on Enter or blur (re-mount it with `key` when the value changes). */
+/** A number field that commits on Enter, blur, or each arrow-button/arrow-key step. */
 export function NumberField(props: {
   label: string;
   value: number;
   disabled?: boolean;
   onCommit: (value: number) => void;
 }) {
-  const [text, setText] = useState(String(Math.round(props.value * 10) / 10));
-  const commit = () => {
-    const n = Number(text);
-    if (Number.isFinite(n) && n !== props.value) props.onCommit(n);
-    else setText(String(Math.round(props.value * 10) / 10));
+  const shown = (v: number) => String(Math.round(v * 10) / 10);
+  const [text, setText] = useState(shown(props.value));
+  // Show outside changes (another element selected, undo, a drag on the canvas).
+  const [prev, setPrev] = useState(props.value);
+  if (props.value !== prev) {
+    setPrev(props.value);
+    setText(shown(props.value));
+  }
+  const commit = (raw = text) => {
+    const n = Number(raw);
+    if (raw.trim() !== '' && Number.isFinite(n) && n !== props.value) props.onCommit(n);
+    else if (raw.trim() === '' || !Number.isFinite(n)) setText(shown(props.value));
   };
   return (
     <label className="num-field">
@@ -22,8 +30,18 @@ export function NumberField(props: {
         value={text}
         disabled={props.disabled}
         aria-label={props.label}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={commit}
+        onChange={(e) => {
+          setText(e.target.value);
+          // Arrow buttons and ArrowUp/Down step the value: no inputType (Chromium, WebKit) or
+          // insertReplacementText (Firefox); typing has another one. Apply each step at once;
+          // a run of steps on this field is one undo step.
+          const ev = e.nativeEvent as Partial<InputEvent>;
+          if (!ev.inputType || ev.inputType === 'insertReplacementText') {
+            const raw = e.target.value;
+            withMergeHint(`field:${props.label}`, () => commit(raw));
+          }
+        }}
+        onBlur={() => commit()}
         onKeyDown={(e) => {
           if (e.key === 'Enter') commit();
         }}

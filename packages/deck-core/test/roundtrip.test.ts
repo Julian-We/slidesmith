@@ -11,7 +11,15 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
-import { listSlides, parseDeck, serializeDeck, snapshotNode } from '../src';
+import {
+  listSlides,
+  parseDeck,
+  readScale,
+  readShape,
+  serializeDeck,
+  snapshotNode,
+  syncScaleBars,
+} from '../src';
 
 const fixturesDir = fileURLToPath(new URL('../../../tests/fixtures/', import.meta.url));
 const decksDir = `${fixturesDir}decks/`;
@@ -117,6 +125,19 @@ describe('kitchen sink spot checks', () => {
     );
     expect(saved).toContain('data-ss-head="fill"');
     expect(reparsed.querySelector('[data-ss-shape-text]')?.innerHTML).toBe('Shape <b>text</b>');
+  });
+
+  it('keeps image calibration and linked scale bars (and they stay in sync)', () => {
+    const img = reparsed.querySelector('img[data-ss-scale]')!;
+    expect(readScale(img)).toEqual({ key: 's1', unit: 'µm', width: 200 });
+    const bar = reparsed.querySelector('[data-ss-shape*="scalebar"]')!;
+    expect(readShape(bar)).toMatchObject({ type: 'scalebar', value: 50, ref: 's1' });
+    expect(bar.querySelector('[data-ss-scale-label]')!.textContent).toBe('50\u00a0µm');
+    // 400 px = 200 µm → 50 µm = 100 px: syncing changes nothing.
+    const section = bar.closest('section')!;
+    const before = section.innerHTML;
+    syncScaleBars(section);
+    expect(section.innerHTML).toBe(before);
   });
 
   it('keeps the slidesmith animation JSON block untouched', () => {

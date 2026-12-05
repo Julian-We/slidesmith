@@ -176,5 +176,6 @@ export function smoothAnchors(points: Pt[], closed = false): Anchor[] {
 /** A freehand stroke (raw pointer samples) as smooth anchors. */
 export function fitFreehand(points: Pt[], tolerance = 2.5): Anchor[] {
   const simple = simplify(points, tolerance);
-  return simple.length < 2 ? simple.map(corner) : smoothAnchors(simple);
+  // Two points are a straight line.
+  return simple.length <= 2 ? simple.map(corner) : smoothAnchors(simple);
 }

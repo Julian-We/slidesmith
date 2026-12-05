@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { REVEAL_THEMES } from '@slidesmith/deck-core';
 import type { SaveState, SessionSnapshot } from '../session/DeckSession';
 import { ShapeMenu, type ShapeTool } from './ShapeMenu';
+import { IMAGE_ACCEPT } from '../image-import';
 
 const SAVE_LABELS: Record<SaveState, string> = {
   saved: 'Saved',
@@ -10,8 +11,6 @@ const SAVE_LABELS: Record<SaveState, string> = {
   error: 'Save failed',
   conflict: 'Not saved (conflict)',
 };
-
-const IMAGE_TYPES = 'image/png,image/jpeg,image/gif,image/webp,image/avif,image/svg+xml';
 
 export type Panel = 'html' | 'css' | 'code';
 
@@ -87,7 +86,7 @@ export function Toolbar(props: Props) {
       <input
         ref={fileInput}
         type="file"
-        accept={IMAGE_TYPES}
+        accept={IMAGE_ACCEPT}
         multiple
         hidden
         data-testid="image-input"

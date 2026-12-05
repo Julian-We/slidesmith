@@ -150,6 +150,18 @@ if curl -fsS "${url}api/templates" | grep -q 'Launcher probe'; then
 else
   bad "saved template is not listed"
 fi
+# PDF import: poppler in the image converts a page to SVG inside the deck folder.
+pdf_file="$work/figure.pdf"
+node -e "import('$repo/tests/fixtures/make-files.ts').then((m) => process.stdout.write(m.makePdf(2)))" >"$pdf_file"
+curl -fsS -o /dev/null -X POST -H 'content-type: application/octet-stream' \
+  -H 'x-slidesmith-filename: figure.pdf' --data-binary "@$pdf_file" "${url}api/assets" || true
+converted="$(curl -fsS -X POST -H 'content-type: application/json' \
+  -d '{"path":"assets/figure.pdf","page":2}' "${url}api/assets/pdf-to-svg" 2>&1 || true)"
+if [ -f "$deck/assets/figure-p2.svg" ] && grep -q '<svg' "$deck/assets/figure-p2.svg"; then
+  ok "PDF page converted to SVG in the container"
+else
+  bad "PDF conversion failed: $converted"
+fi
 if docker exec "$name" sh -c 'touch /config/x' 2>/dev/null; then
   bad "container can write to /config outside templates/"
 else

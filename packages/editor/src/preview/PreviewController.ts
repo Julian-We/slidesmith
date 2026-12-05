@@ -13,13 +13,20 @@
  * makes the text block under it contenteditable. Text edits are cleaned and written to the deck
  * DOM after a short pause, on blur, and before undo/navigation. The preview is never serialized.
  */
+import { isImportableImage } from '../image-import';
 import {
+  blockHandle,
+  braceTip,
+  braceTipAt,
+  shapeHasText,
+  type BlockArrowKind,
+  type ShapeParams,
   bendPoint,
   bendThrough,
   createFromPreset,
   createPathShape,
+  createHighlightShape,
   fitFreehand,
-  isClosedShape,
   isShape,
   lineEndsOnCanvas,
   maxRadius,
@@ -74,6 +81,7 @@ import {
   startFreehand,
   startPen,
   startShapeDraw,
+  startMeasure,
   svgSurface,
   type CanvasTool,
   type Pt,
@@ -83,6 +91,22 @@ export const COMMIT_DELAY_MS = 1000;
 const READY_TIMEOUT_MS = 10_000;
 const SELECTABLE_ATTR = 'data-ss-selectable';
 const MOVEABLE_URL = '/preview/moveable.min.js';
+/** Size of a shape inserted with a click instead of a drag (canvas px). */
+const CLICK_SIZE: Partial<Record<ShapePresetId, [number, number]>> = {
+  squircle: [240, 240],
+  ellipse: [240, 240],
+  polygon: [240, 240],
+  star: [240, 240],
+  brace: [60, 300],
+  bracket: [60, 300],
+  bubble: [320, 160],
+  ring: [300, 200],
+  'sketch-ring': [300, 200],
+  'block-arrow': [320, 140],
+  'double-arrow': [360, 140],
+  chevron: [200, 140],
+};
+
 /** Keys reveal.js may still handle while nothing is being edited (slide navigation). */
 const NAV_KEYS = new Set([
   'ArrowLeft',
@@ -188,6 +212,7 @@ svg[data-ss-svg] [data-ss-layer-hl] { outline: 3px solid rgba(124, 58, 237, 0.9)
 svg[data-ss-svg] [data-ss-move-target] { cursor: move; outline: 3px dashed rgba(124, 58, 237, 0.9); outline-offset: 2px; }
 svg[data-ss-svg] [data-ss-path-hl] { visibility: visible !important; fill: none !important; stroke: #1e88e5 !important; stroke-width: 2px !important; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 html[data-ss-pen], html[data-ss-pen] * { cursor: crosshair !important; }
+html.ss-copy-drag, html.ss-copy-drag * { cursor: copy !important; }
 .moveable-control-box .moveable-rotation-control,
 .moveable-control-box.moveable-view-rotation-dragging,
 .moveable-control-box.moveable-view-rotation-dragging * { cursor: ${ROTATE_CURSOR} !important; }
@@ -235,7 +260,7 @@ export class PreviewController implements PreviewHost {
   /** Parameter handles of the selected shape (radius, star depth, line ends). */
   private shapeHandleTool: CanvasTool | null = null;
   /** The shape tool waiting for the canvas (toolbar state); null when none. */
-  onShapeTool: (id: ShapePresetId | 'pen' | 'freehand' | null) => void = () => {};
+  onShapeTool: (id: ShapePresetId | 'pen' | 'freehand' | 'highlight' | null) => void = () => {};
   /** The SVG state shown comes from a build-order step preview. */
   private stepPreview = false;
   /** Play slide started (true) or ended (false). */
@@ -536,6 +561,19 @@ export class PreviewController implements PreviewHost {
         if (value === null) preview.removeAttribute(name);
         else if (preview.getAttribute(name) !== value) preview.setAttribute(name, value);
       }
+      // Shapes regenerate their SVG with their box (and scale bars their length and label).
+      if (isShape(el)) {
+        for (const name of ['data-ss-shape', 'data-id']) {
+          const value = el.getAttribute(name);
+          if (value === null) preview.removeAttribute(name);
+          else preview.setAttribute(name, value);
+        }
+        const html = innerHtmlOf(el);
+        if (preview.innerHTML !== html && preview !== this.editing?.parentElement) {
+          preview.innerHTML = html;
+          this.stamp(el, preview);
+        }
+      }
       if (preview.classList.contains('fragment')) preview.classList.add('visible');
     }
     this.selection.updateRect();
@@ -599,6 +637,10 @@ export class PreviewController implements PreviewHost {
 
     // mousedown, not pointerdown: Moveable's gesture library only treats events whose type
     // contains "mouse" as mouse drags when we hand it the press via dragStart().
+    // Modifier state from the mouse too: the Shift key may have been pressed while another
+    // window (the editor page) had the focus.
+    doc.addEventListener('mousemove', (e) => this.selection.setShift(e.shiftKey), true);
+    doc.addEventListener('mousedown', (e) => this.selection.setShift(e.shiftKey), true);
     doc.addEventListener('mousedown', (e) => this.onPointerDown(e), true);
     doc.addEventListener('dblclick', (e) => this.onDoubleClick(e));
     doc.addEventListener('input', (e) => {
@@ -853,6 +895,8 @@ export class PreviewController implements PreviewHost {
     }
     if (active) this.badges.hide();
     else this.badges.update();
+    // A click on a selected shape is a gesture without a change: bring its handles back.
+    if (!active) this.syncShapeHandles();
   }
 
   private onEditingKey(e: KeyboardEvent) {
@@ -1169,7 +1213,7 @@ export class PreviewController implements PreviewHost {
    * Draw a new shape on the current slide: a preset (drag a box or line, or click for the default
    * size), a pen path or a freehand stroke. The new shape is selected.
    */
-  drawShape(id: ShapePresetId | 'pen' | 'freehand'): boolean {
+  drawShape(id: ShapePresetId | 'pen' | 'freehand' | 'highlight'): boolean {
     const section = this.currentDeckSlide();
     const slides = this.slidesPreview();
     const win = this.window();
@@ -1216,6 +1260,23 @@ export class PreviewController implements PreviewHost {
           );
         }),
       };
+    } else if (id === 'highlight') {
+      // Shift: a straight stroke.
+      tool = {
+        kind: 'shape',
+        ...startFreehand(
+          surface,
+          windows,
+          (points) => {
+            finish(
+              points
+                ? (doc, prefix) => createHighlightShape(doc, fitFreehand(points), prefix)
+                : null,
+            );
+          },
+          { straightWithShift: true },
+        ),
+      };
     } else {
       const preset = SHAPE_PRESETS.find((p) => p.id === id);
       if (!preset) {
@@ -1227,6 +1288,15 @@ export class PreviewController implements PreviewHost {
         kind: 'shape',
         ...startShapeDraw(surface, windows, line ? 'line' : 'box', (r) => {
           if (!r) return finish(null);
+          if (id === 'label') {
+            // Drag from the point to annotate to where the label goes.
+            const at = r.click ? r.from : r.to;
+            const target = r.click ? { x: r.from.x - 200, y: r.from.y + 140 } : r.from;
+            const box = { left: at.x - 120, top: at.y - 36, width: 240, height: 72 };
+            return finish((doc, prefix) =>
+              createFromPreset(doc, id, box, prefix, { from: target, to: at }),
+            );
+          }
           if (line) {
             const ends = r.click
               ? { from: { x: r.from.x - 160, y: r.from.y }, to: { x: r.from.x + 160, y: r.from.y } }
@@ -1234,14 +1304,15 @@ export class PreviewController implements PreviewHost {
             const zero = { left: 0, top: 0, width: 0, height: 0 };
             return finish((doc, prefix) => createFromPreset(doc, id, zero, prefix, ends));
           }
-          const square = ['squircle', 'ellipse', 'polygon', 'star'].includes(id);
+          if (id === 'scalebar') {
+            const width = r.click ? 200 : Math.max(20, Math.abs(r.to.x - r.from.x));
+            const left = r.click ? r.from.x - 100 : Math.min(r.from.x, r.to.x);
+            const box = { left, top: r.from.y - 4, width, height: 8 };
+            return finish((doc, prefix) => createFromPreset(doc, id, box, prefix));
+          }
+          const [cw, ch] = CLICK_SIZE[id] ?? [320, 200];
           const box = r.click
-            ? {
-                left: r.from.x - (square ? 120 : 160),
-                top: r.from.y - (square ? 120 : 100),
-                width: square ? 240 : 320,
-                height: square ? 240 : 200,
-              }
+            ? { left: r.from.x - cw / 2, top: r.from.y - ch / 2, width: cw, height: ch }
             : {
                 left: Math.min(r.from.x, r.to.x),
                 top: Math.min(r.from.y, r.to.y),
@@ -1393,59 +1464,142 @@ export class PreviewController implements PreviewHost {
     const surface = () =>
       boxSurface(preview, svg, slides, canvas.width, { width: w, height: h, rotation: b.rotation });
     const MIN = 12; // keeps the handle clear of Moveable's corner handle
-    if (p.type === 'rect' || p.type === 'squircle') {
-      const radius = () => {
-        const cur = readShape(preview);
-        const r = cur?.radius ?? (cur?.type === 'squircle' ? Math.min(w, h) * 0.22 : 0);
-        return Math.min(r, maxRadius(w, h));
-      };
-      let r0: number | null = null;
+    /** Handles that change parameters: shown live on the preview, committed on release. */
+    const paramHandles = (
+      points: (cur: ShapeParams) => Pt[],
+      drag: (i: number, q: Pt, ev: MouseEvent) => Partial<ShapeParams> | null,
+    ) => {
+      let patch: Partial<ShapeParams> | null = null;
       this.shapeHandleTool = pointHandles(
         surface(),
         () => {
-          const r = Math.max(radius(), MIN);
-          return [{ x: r, y: r }];
+          const cur = readShape(preview);
+          return cur ? points(cur) : [];
         },
-        (_i, q) => {
-          r0 = Math.round(Math.min(Math.max((q.x + q.y) / 2, 0), maxRadius(w, h)));
-          setShapeParamsOp(preview, { radius: r0 });
+        (i, q, ev) => {
+          patch = drag(i, q, ev);
+          if (patch) setShapeParamsOp(preview, patch);
         },
         () => {
-          if (r0 !== null) this.session.setShapeParams([el], { radius: r0 });
+          if (patch) this.session.setShapeParams([el], patch);
         },
       );
-    } else if (p.type === 'star') {
-      const g = shapeGroup(preview);
-      const inner0 = p.inner ?? 0.45;
-      const body = g?.querySelector(':scope > path:not([data-ss-head])');
-      const a1 = body && parsePath(body.getAttribute('d') ?? '')?.anchors[1];
-      if (!a1) return;
-      const c = { x: w / 2, y: h / 2 };
-      const d0 = Math.hypot(a1.x - c.x, a1.y - c.y) || 1;
-      let inner: number | null = null;
-      this.shapeHandleTool = pointHandles(
-        surface(),
-        () => {
-          const cur = readShape(preview)?.inner ?? inner0;
-          const k = cur / inner0;
-          return [{ x: c.x + (a1.x - c.x) * k, y: c.y + (a1.y - c.y) * k }];
-        },
-        (_i, q) => {
-          const k = Math.hypot(q.x - c.x, q.y - c.y) / d0;
-          inner = Math.round(Math.min(0.95, Math.max(0.05, inner0 * k)) * 100) / 100;
-          setShapeParamsOp(preview, { inner });
-        },
-        () => {
-          if (inner !== null) this.session.setShapeParams([el], { inner });
-        },
+    };
+    const radiusOf = (cur: ShapeParams) =>
+      Math.min(
+        cur.radius ??
+          (cur.type === 'squircle' ? Math.min(w, h) * 0.22 : cur.type === 'bubble' ? 24 : 0),
+        maxRadius(w, h),
       );
+    const radiusFrom = (q: Pt) =>
+      Math.round(Math.min(Math.max((q.x + q.y) / 2, 0), maxRadius(w, h)));
+    const pair = (q: Pt): [number, number] => [Math.round(q.x), Math.round(q.y)];
+    switch (p.type) {
+      case 'rect':
+      case 'squircle':
+        paramHandles(
+          (cur) => {
+            const r = Math.max(radiusOf(cur), MIN);
+            return [{ x: r, y: r }];
+          },
+          (_i, q) => ({ radius: radiusFrom(q) }),
+        );
+        return;
+      case 'bubble':
+        paramHandles(
+          (cur) => {
+            const r = Math.max(radiusOf(cur), MIN);
+            const t = cur.target ?? [w * 0.25, h + Math.min(80, Math.max(24, h * 0.5))];
+            return [
+              { x: r, y: r },
+              { x: t[0], y: t[1] },
+            ];
+          },
+          (i, q) => (i === 0 ? { radius: radiusFrom(q) } : { target: pair(q) }),
+        );
+        return;
+      case 'label':
+        paramHandles(
+          (cur) => (cur.target ? [{ x: cur.target[0], y: cur.target[1] }] : []),
+          (_i, q) => ({ target: pair(q) }),
+        );
+        return;
+      case 'brace':
+        if ((p.kind ?? 'curly') !== 'curly') return;
+        paramHandles(
+          (cur) => [braceTip(cur.dir ?? 'left', w, h, cur.tipAt)],
+          (_i, q) => ({
+            tipAt: Math.round(braceTipAt(readShape(preview)?.dir ?? 'left', w, h, q) * 100) / 100,
+          }),
+        );
+        return;
+      case 'block-arrow': {
+        const kind = (p.kind ?? 'single') as BlockArrowKind;
+        paramHandles(
+          (cur) => [blockHandle(kind, w, h, cur.shaft, cur.headLen)],
+          (_i, q) =>
+            kind === 'chevron'
+              ? { headLen: Math.round(Math.max(1, Math.min(q.x, w * 0.9))) }
+              : {
+                  headLen: Math.round(
+                    Math.max(1, w - Math.max(q.x, kind === 'double' ? w * 0.55 : 0)),
+                  ),
+                  shaft: Math.round(Math.min(1, Math.max(0.05, (h - 2 * q.y) / h)) * 100) / 100,
+                },
+        );
+        return;
+      }
+      case 'star': {
+        const g = shapeGroup(preview);
+        const inner0 = p.inner ?? 0.45;
+        const body = g?.querySelector(':scope > path:not([data-ss-head])');
+        const a1 = body && parsePath(body.getAttribute('d') ?? '')?.anchors[1];
+        if (!a1) return;
+        const c = { x: w / 2, y: h / 2 };
+        const d0 = Math.hypot(a1.x - c.x, a1.y - c.y) || 1;
+        paramHandles(
+          (cur) => {
+            const k = (cur.inner ?? inner0) / inner0;
+            return [{ x: c.x + (a1.x - c.x) * k, y: c.y + (a1.y - c.y) * k }];
+          },
+          (_i, q) => {
+            const k = Math.hypot(q.x - c.x, q.y - c.y) / d0;
+            return { inner: Math.round(Math.min(0.95, Math.max(0.05, inner0 * k)) * 100) / 100 };
+          },
+        );
+        return;
+      }
     }
   }
 
-  /** Before typing into a shape: create its text element (closed shapes only). */
+  /**
+   * Set scale…: measure two points on the slide; `done` gets their distance (canvas px), or null
+   * when cancelled.
+   */
+  measureScale(done: (distance: number | null) => void): boolean {
+    const slides = this.slidesPreview();
+    const win = this.window();
+    if (!slides || !win || this.playing) return false;
+    this.editMoveStep(null);
+    this.endCanvasTool();
+    this.stopEditing();
+    const tool = {
+      kind: 'shape' as const,
+      ...startMeasure(slideSurface(slides, this.canvasSize()), [win, window], (r) => {
+        if (this.canvasTool === tool) this.canvasTool = null;
+        this.syncShapeHandles();
+        done(r ? Math.hypot(r.to.x - r.from.x, r.to.y - r.from.y) : null);
+      }),
+    };
+    this.canvasTool = tool;
+    this.syncShapeHandles();
+    return true;
+  }
+
+  /** Before typing into a shape: create its text element (shapes that can hold text). */
   prepareShapeText(el: Element) {
     const p = readShape(el);
-    if (p && isClosedShape(p) && !shapeText(el)) this.session.addShapeText(el);
+    if (p && shapeHasText(p) && !shapeText(el)) this.session.addShapeText(el);
   }
 
   /**
@@ -1550,7 +1704,7 @@ function showFragments(root: Element) {
 }
 
 function imageFiles(data: DataTransfer | null): File[] {
-  return Array.from(data?.files ?? []).filter((f) => f.type.startsWith('image/'));
+  return Array.from(data?.files ?? []).filter(isImportableImage);
 }
 
 /** The caret position at a client point (Firefox: caretPositionFromPoint, others: caretRange…). */

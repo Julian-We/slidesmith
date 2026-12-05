@@ -8,6 +8,9 @@ import { LayersTab } from './LayersTab';
 import { SetupTab } from './SetupTab';
 import type { AnimActions } from './SvgAnimPanel';
 import { layerIds } from './SvgLayerTree';
+import { ScaleGroup } from './ScaleGroup';
+import { TiffGroup } from './TiffGroup';
+import { isTiffSrc } from '../../image-import';
 import { ShapePanel } from './ShapePanel';
 import { SvgLayerPanel } from './SvgLayerPanel';
 
@@ -48,6 +51,8 @@ interface Props {
   /** Point editing of a path shape on the canvas (null ends it) and the shape being edited. */
   onEditShapePoints: (el: Element | null) => void;
   pointsShape: Element | null;
+  /** Measure two points on the slide (Set scale…). */
+  onMeasureScale: (done: (distance: number | null) => void) => boolean;
 }
 
 /** Right sidebar: Design, Animate, Layers and Setup of the selection / slide / deck. */
@@ -66,6 +71,9 @@ export function Inspector(props: Props) {
         : null
     : null;
   const shapes = info.elements.filter((el) => isShape(el));
+  // Images and inline SVGs (not shapes) can be calibrated for scale bars.
+  const scalable =
+    first && !isShape(first) && (info.single?.isImage || isInlineSvg(first)) ? first : null;
   // The chosen layer only counts while its SVG is selected.
   const layer =
     selectedSvg && layerChoice && layerIds(selectedSvg).has(layerChoice) ? layerChoice : null;
@@ -140,6 +148,23 @@ export function Inspector(props: Props) {
             <DesignTab
               info={info}
               selection={selection}
+              imageScale={
+                scalable && (
+                  <>
+                    {scalable.localName === 'img' &&
+                      isTiffSrc(scalable.getAttribute('src') ?? '') && (
+                        <TiffGroup session={props.session} el={scalable} />
+                      )}
+                    <ScaleGroup
+                      session={props.session}
+                      selection={selection}
+                      el={scalable}
+                      revision={snap.revision}
+                      onMeasure={props.onMeasureScale}
+                    />
+                  </>
+                )
+              }
               shape={
                 shapes.length > 0 && (
                   <ShapePanel

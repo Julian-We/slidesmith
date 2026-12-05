@@ -72,6 +72,12 @@ export const api = {
     }),
   deleteTemplate: (id: string) =>
     request<unknown>(`/api/templates/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Convert a PDF in assets/ to SVG; without `page`, a PDF with several pages returns `{ pages }`. */
+  pdfToSvg: (path: string, page?: number) =>
+    request<{ pages: number; path?: string }>('/api/assets/pdf-to-svg', {
+      method: 'POST',
+      body: JSON.stringify({ path, page }),
+    }),
   uploadAsset: async (file: Blob, name: string) => {
     const res = await fetch('/api/assets', {
       method: 'POST',

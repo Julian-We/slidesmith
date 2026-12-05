@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { SHAPE_PRESETS, type ShapePresetId } from '@slidesmith/deck-core';
 
-export type ShapeTool = ShapePresetId | 'pen' | 'freehand';
+export type ShapeTool = ShapePresetId | 'pen' | 'freehand' | 'highlight';
 
 /** Small icons (24×24) for the menu. */
 const ICONS: Record<ShapeTool, string> = {
@@ -17,7 +17,21 @@ const ICONS: Record<ShapeTool, string> = {
   'curved-arrow': 'M4 18 Q8 6 19 8 M14 4 L19 8 L15 12',
   pen: 'M4 20 C8 8 14 18 20 4 M4 20 m-1.5 0 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0',
   freehand: 'M3 16 C6 8 8 20 11 12 S16 6 21 10',
+  brace: 'M15 3 C11 3 12 5 12 8 V10 C12 11 11 12 8 12 C11 12 12 13 12 14 V16 C12 19 11 21 15 21',
+  bracket: 'M15 3 H9 V21 H15',
+  label: 'M11 6 H21 V12 H11 Z M11 10 L4 18 M4 18 m-1.5 0 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0',
+  bubble: 'M6 4 H18 Q21 4 21 7 V12 Q21 15 18 15 H11 L6 20 V15 Q3 15 3 12 V7 Q3 4 6 4 Z',
+  highlight: 'M3 15 C8 13 14 13 21 11',
+  ring: 'M12 5 C17 5 21 8 21 12 C21 16 17 19 12 19 C7 19 3 16 3 12 C3 8 7 5 12 5 Z',
+  'sketch-ring': 'M7 7 C11 3 20 5 21 11 C22 17 15 20 10 19 C4 18 2 13 4 9 C6 5 12 4 15 6',
+  'block-arrow': 'M3 9 H13 V5 L21 12 L13 19 V15 H3 Z',
+  'double-arrow': 'M3 12 L8 6 V9 H16 V6 L21 12 L16 18 V15 H8 V18 Z',
+  chevron: 'M4 5 H14 L20 12 L14 19 H4 L10 12 Z',
+  scalebar: 'M4 14 H20 V17 H4 Z M8 11 H16',
 };
+
+/** Icons drawn as strokes with extra weight (highlighter). */
+const WIDE = new Set<ShapeTool>(['highlight']);
 
 const FILLED = new Set<ShapeTool>([
   'rect',
@@ -27,13 +41,25 @@ const FILLED = new Set<ShapeTool>([
   'triangle',
   'polygon',
   'star',
+  'bubble',
+  'block-arrow',
+  'double-arrow',
+  'chevron',
+  'scalebar',
 ]);
 
-const TOOLS: { id: ShapeTool; label: string }[] = [
-  ...SHAPE_PRESETS.map((p) => ({ id: p.id as ShapeTool, label: p.label })),
+type Tool = { id: ShapeTool; label: string };
+const isAnnotation = (p: (typeof SHAPE_PRESETS)[number]) => 'group' in p;
+const BASIC: Tool[] = [
+  ...SHAPE_PRESETS.filter((p) => !isAnnotation(p)).map((p) => ({ id: p.id, label: p.label })),
   { id: 'pen', label: 'Pen' },
   { id: 'freehand', label: 'Freehand' },
 ];
+const ANNOTATE: Tool[] = [
+  ...SHAPE_PRESETS.filter(isAnnotation).map((p) => ({ id: p.id, label: p.label })),
+  { id: 'highlight', label: 'Highlighter' },
+];
+const TOOLS = [...BASIC, ...ANNOTATE];
 
 /** Toolbar "Shape ▾": pick a shape or drawing tool, then draw it on the slide. */
 export function ShapeMenu(props: {
@@ -81,31 +107,45 @@ export function ShapeMenu(props: {
       </button>
       {open && (
         <div className="menu shape-menu" role="menu" aria-label="Shapes">
-          {TOOLS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="menuitem"
-              title={t.label}
-              aria-label={t.label}
-              onClick={() => {
-                setOpen(false);
-                props.onTool(t.id);
-              }}
+          {[
+            { title: 'Shapes', tools: BASIC },
+            { title: 'Annotate', tools: ANNOTATE },
+          ].map((section) => (
+            <div
+              key={section.title}
+              className="shape-menu-section"
+              role="group"
+              aria-label={section.title}
             >
-              <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
-                <path
-                  d={ICONS[t.id]}
-                  fill={FILLED.has(t.id) ? 'currentColor' : 'none'}
-                  fillOpacity={0.25}
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-              </svg>
-              <span>{t.label}</span>
-            </button>
+              <h4>{section.title}</h4>
+              {section.tools.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="menuitem"
+                  title={t.label}
+                  aria-label={t.label}
+                  onClick={() => {
+                    setOpen(false);
+                    props.onTool(t.id);
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+                    <path
+                      d={ICONS[t.id]}
+                      fill={FILLED.has(t.id) ? 'currentColor' : 'none'}
+                      fillOpacity={0.25}
+                      stroke="currentColor"
+                      strokeWidth={WIDE.has(t.id) ? 5 : 1.6}
+                      strokeOpacity={WIDE.has(t.id) ? 0.5 : 1}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  <span>{t.label}</span>
+                </button>
+              ))}
+            </div>
           ))}
         </div>
       )}

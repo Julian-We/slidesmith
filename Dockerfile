@@ -23,6 +23,10 @@ ENV NODE_ENV=production \
     SLIDESMITH_DECK_DIR=/deck \
     SLIDESMITH_TEMPLATES_DIR=/config/templates \
     SLIDESMITH_VERSION=${SLIDESMITH_VERSION}
+# poppler-utils: PDF import (pdfinfo, pdftocairo → SVG).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 COPY packages/deck-core/package.json packages/deck-core/

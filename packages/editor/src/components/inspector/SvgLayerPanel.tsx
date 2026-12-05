@@ -72,31 +72,26 @@ export function SvgLayerPanel({ session, svg, layer, onLayer, revision, actions 
         <>
           <div className="field-grid">
             <NumberField
-              key={`lx${state.dx}`}
               label="Offset X"
               value={r(state.dx)}
               onCommit={(v) => apply({ dx: Math.round(v) })}
             />
             <NumberField
-              key={`ly${state.dy}`}
               label="Offset Y"
               value={r(state.dy)}
               onCommit={(v) => apply({ dy: Math.round(v) })}
             />
             <NumberField
-              key={`ls${state.scale}`}
               label="Scale ×"
               value={r(state.scale, 100)}
               onCommit={(v) => apply({ scale: Math.max(0, Math.min(100, v)) })}
             />
             <NumberField
-              key={`lr${state.rotate}`}
               label="Rotation °"
               value={r(state.rotate)}
               onCommit={(v) => apply({ rotate: Math.max(-3600, Math.min(3600, v)) })}
             />
             <NumberField
-              key={`lo${state.opacity}`}
               label="Opacity"
               value={r(state.opacity, 100)}
               onCommit={(v) => apply({ opacity: Math.max(0, Math.min(1, v)) })}
