@@ -96,7 +96,10 @@ import {
   History,
   innerHtmlOf,
   insertSlideAfter,
+  applyAiAnimation as applyAiAnimationOp,
+  type AiAnimation,
   insertVerticalBelow,
+  outerHtmlOf,
   isStack,
   listSlides,
   moveSlide as moveSlideOp,
@@ -154,6 +157,8 @@ export interface SessionSnapshot {
   canUndo: boolean;
   canRedo: boolean;
   readOnly: boolean;
+  /** True while an AI suggestion is shown on the canvas: no edits until it is accepted/rejected. */
+  locked: boolean;
   revealStatus: RevealAssetStatus;
   /** The built-in reveal.js theme, or null (none, or not one of the bundled themes). */
   theme: string | null;
@@ -212,6 +217,7 @@ export class DeckSession {
     canUndo: false,
     canRedo: false,
     readOnly: false,
+    locked: false,
     revealStatus: 'none',
     theme: null,
     hasCustomCssLink: false,
@@ -340,12 +346,23 @@ export class DeckSession {
     this.open(source.html, source.version);
   }
 
+  /** Edits are refused when the deck is read-only or an AI suggestion is shown. */
+  private blocked(): boolean {
+    return this.snapshot.readOnly || this.snapshot.locked;
+  }
+
+  /** Lock/unlock editing while an AI suggestion is shown on the canvas. */
+  setLocked(locked: boolean) {
+    if (this.snapshot.locked !== locked) this.update({ locked });
+  }
+
   // ---- navigation ----
   setCurrentPath(path: number[]) {
     if (path.join('.') !== this.snapshot.currentPath.join('.')) this.update({ currentPath: path });
   }
 
   navigate(path: number[]) {
+    if (this.snapshot.locked) return;
     this.setCurrentPath(path);
     this.emit({ kind: 'navigate', path });
   }
@@ -367,7 +384,7 @@ export class DeckSession {
     opts: { change?: (path: number[]) => SessionChange; mergeKey?: string } = {},
   ): boolean {
     const path = slidePath(section);
-    if (!path || this.snapshot.readOnly) return false;
+    if (!path || this.blocked()) return false;
     const before = innerHtmlOf(section);
     mutate();
     // Scale bars linked to a calibrated image follow it (no-op without bars).
@@ -541,7 +558,7 @@ export class DeckSession {
     canvas: { width: number; height: number },
     center?: { x: number; y: number },
   ): Promise<Element | null> {
-    if (this.snapshot.readOnly) return null;
+    if (this.blocked()) return null;
     if (isSvgFile(file)) return this.addSvg(section, file, canvas, center);
     const up = await this.uploadImage(file);
     if (!up) return null;
@@ -621,7 +638,7 @@ export class DeckSession {
   async convertTiffImage(img: Element): Promise<boolean> {
     const section = img.closest('section');
     const src = img.getAttribute('src') ?? '';
-    if (!section || !isTiffSrc(src) || this.snapshot.readOnly) return false;
+    if (!section || !isTiffSrc(src) || this.blocked()) return false;
     if (isOutsideDeckUrl(src)) {
       throw new Error('The TIFF is outside the deck folder, which slidesmith cannot read.');
     }
@@ -696,7 +713,7 @@ export class DeckSession {
   async makeAnimatable(img: Element, file?: File): Promise<Element | null> {
     const section = img.closest('section');
     let src = img.getAttribute('src') ?? '';
-    if (!section || this.snapshot.readOnly) return null;
+    if (!section || this.blocked()) return null;
     let text: string;
     if (file) {
       const [{ path }, content] = await Promise.all([
@@ -1058,7 +1075,7 @@ export class DeckSession {
 
   /** Upload an image and use it as the slide's background. */
   async setSlideBackgroundImage(section: Element, file: File): Promise<boolean> {
-    if (this.snapshot.readOnly) return false;
+    if (this.blocked()) return false;
     const { path } = await this.api.uploadAsset(file, file.name || 'background.png');
     if (!section.isConnected) return false;
     return this.setSlideAttributes(
@@ -1095,6 +1112,46 @@ export class DeckSession {
       change: () => ({ kind: 'text' }),
       mergeKey: `notes:${slidePath(section)?.join('.')}`,
     });
+  }
+
+  // ---- AI suggestions (Phase 6), each one undo step ----
+
+  /** Replace a slide's attributes and content with an accepted AI suggestion (same element). */
+  applyAiSlide(section: Element, suggestion: Element): boolean {
+    const path = slidePath(section);
+    if (!path) return false;
+    return this.editStructure('AI: edit slide', () => {
+      for (const a of Array.from(section.attributes)) section.removeAttribute(a.name);
+      for (const a of Array.from(suggestion.attributes)) section.setAttribute(a.name, a.value);
+      section.replaceChildren(...Array.from(suggestion.childNodes));
+      return path;
+    });
+  }
+
+  /** Insert an accepted AI slide after `section` (in its vertical stack, if it is in one). */
+  insertAiSlide(section: Element, suggestion: Element): boolean {
+    const path = slidePath(section);
+    if (!path) return false;
+    const html = outerHtmlOf(suggestion);
+    return this.editStructure('AI: new slide', (doc) =>
+      path.length > 1 ? insertVerticalBelow(doc, path, html) : insertSlideAfter(doc, path, html),
+    );
+  }
+
+  /** Replace the notes of a slide with accepted AI notes. */
+  applyAiNotes(section: Element, html: string): boolean {
+    if (findNotes(section).kind === 'attribute') {
+      const path = slidePath(section);
+      return this.editStructure('AI: notes', () => (setNotesHtml(section, html) ? path : null));
+    }
+    return this.editSlide(section, 'AI: notes', () => setNotesHtml(section, html), {
+      change: () => ({ kind: 'text' }),
+    });
+  }
+
+  /** Replace the animation steps of an SVG with an accepted AI proposal. */
+  applyAiAnimation(section: Element, svg: Element, anim: AiAnimation): boolean {
+    return this.editSlide(section, 'AI: animation', () => applyAiAnimationOp(section, svg, anim));
   }
 
   /** Notes of a slide for the pane. */
@@ -1190,7 +1247,7 @@ export class DeckSession {
   private editStructure(label: string, mutate: (doc: Document) => number[] | null): boolean {
     const doc = this.requireDoc();
     const container = getSlidesContainer(doc);
-    if (!container || this.snapshot.readOnly) return false;
+    if (!container || this.blocked()) return false;
     const before = innerHtmlOf(container);
     const next = mutate(doc);
     const after = innerHtmlOf(container);
@@ -1221,7 +1278,7 @@ export class DeckSession {
     canvas: { width: number; height: number },
   ): Promise<boolean> {
     const doc = this.requireDoc();
-    if (this.snapshot.readOnly) return false;
+    if (this.blocked()) return false;
     const holder = doc.createElement('template');
     holder.innerHTML = templateHtml;
     for (const img of Array.from(holder.content.querySelectorAll('img[src^="data:"]'))) {
@@ -1276,7 +1333,7 @@ export class DeckSession {
 
   private editDocument(label: string, mutate: (doc: Document) => void) {
     const doc = this.requireDoc();
-    if (this.snapshot.readOnly) return;
+    if (this.blocked()) return;
     const before = serializeDeck(doc);
     mutate(doc);
     const after = serializeDeck(doc);
@@ -1290,7 +1347,7 @@ export class DeckSession {
   /** Replace an image placeholder with an uploaded image fitted into its box. */
   async fillImagePlaceholder(placeholder: Element, file: File): Promise<Element | null> {
     const section = placeholder.closest('section');
-    if (!section || this.snapshot.readOnly) return null;
+    if (!section || this.blocked()) return null;
     if (isSvgFile(file)) {
       const [{ path }, text] = await Promise.all([
         this.api.uploadAsset(file, file.name || 'figure.svg'),
@@ -1366,11 +1423,13 @@ export class DeckSession {
   }
 
   undo(): void {
+    if (this.snapshot.locked) return;
     const entry = this.history.undo();
     if (entry) this.applyEntry(entry, 'before');
   }
 
   redo(): void {
+    if (this.snapshot.locked) return;
     const entry = this.history.redo();
     if (entry) this.applyEntry(entry, 'after');
   }

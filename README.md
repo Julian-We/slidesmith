@@ -27,7 +27,7 @@ container on Ctrl+C. Options: `--yes` (create the folder without asking), `--no-
 
 ### The inspector
 
-The sidebar on the right (toggle: "Inspector" in the toolbar) has four tabs:
+The sidebar on the right (toggle: "Inspector" in the toolbar) has five tabs:
 
 - **Design**: position, size and rotation of the selected element, align, arrange (front/back),
   duplicate, delete, and alt text for images.
@@ -40,6 +40,8 @@ The sidebar on the right (toggle: "Inspector" in the toolbar) has four tabs:
   (written into your `Reveal.initialize({...})` call), and the current slide's background
   colour or image. "Number style: Plain" shows the slide number in the theme's colours; it is a
   marked block in `theme/custom.css` that you can adjust in the Custom CSS editor.
+- **✨ AI**: change the current slide or write a new one after it from an instruction (see "AI
+  features" below).
 
 Number fields apply every click on their arrow buttons (or ArrowUp/ArrowDown) right away;
 typed values apply on Enter or when you leave the field.
@@ -224,8 +226,33 @@ claude setup-token
 (umask 077; printf '%s' '<token>' > ~/.config/slidesmith/token)
 ```
 
-The token is passed to the container as an environment variable. It is never written to the deck
-folder, logs or exports.
+Restart slidesmith afterwards. The token is passed to the container as an environment variable.
+It is never written to the deck folder, logs or exports. Without it, the ✨ AI tab shows these
+steps instead.
+
+AI is only used when you click; every request counts against your Claude plan's usage limits.
+One request runs at a time and can be cancelled.
+
+- **Slides** (Inspector → ✨ AI): type an instruction and click **Edit slide** or **New slide
+  after**. With an element selected, the instruction focuses on it (remove the "Focus" chip to
+  target the whole slide). The suggestion appears on the canvas with a bar above it: **Accept**
+  (one undo step), **Reject**, **Refine…** (a follow-up instruction applied to the suggestion) and
+  **Show original**. The deck can't be edited while a suggestion is shown.
+- **Speaker notes** (notes pane → ✨ AI): Draft from slide, Improve, Shorten or a custom
+  instruction. The proposal replaces the editor until you accept or reject it.
+- **SVG animations** (Animate tab with an SVG selected → ✨ Suggest animation…): e.g. "make the
+  PGCs migrate along the gut to the left one by one". Claude proposes the complete step list for
+  that SVG (and new motion paths if needed); ▶ Play slide previews it before you accept.
+
+The model is Opus 5.5 by default; the ✨ AI tab switches to Sonnet 5.5 or Haiku 5.5 (remembered
+in the browser, like the recent instructions).
+
+What is sent: the current slide's text and layout (inline SVGs, shapes and embedded images are
+replaced by short placeholders and never leave your computer; for animations only the SVG's group
+names, sizes and paths), the slide titles of the deck, the theme and the slide size. Speaker notes
+are not sent with slide edits. Claude's answer is checked before it is shown: one `<section>`, no
+scripts, event handlers or external URLs; figures can be moved, resized or removed but never
+changed.
 
 ## Development
 

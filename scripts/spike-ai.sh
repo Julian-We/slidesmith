@@ -16,7 +16,7 @@ if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
   export CLAUDE_CODE_OAUTH_TOKEN
 fi
 
-echo "This makes one Claude call that counts against your subscription limits." >&2
+echo "This makes about 5 short Claude calls that count against your subscription limits." >&2
 user_args=()
 if [ "$(uname -s)" = "Linux" ]; then user_args=(--user "$(id -u):$(id -g)"); fi
 

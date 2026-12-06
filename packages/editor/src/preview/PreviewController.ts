@@ -64,6 +64,7 @@ import {
   isAutoAnimateFromPrevious,
   listSlides,
   type LayerState,
+  type SvgMeasure,
 } from '@slidesmith/deck-core';
 import type Moveable from 'moveable';
 import type { DeckSession, SessionChange } from '../session/DeckSession';
@@ -155,6 +156,8 @@ type PreviewWindow = Window & {
 /** The runtime for decks that don't load it yet (preview only; Play and step previews). */
 const SVG_ANIM_URL = '/vendor/svg-anim/svg-anim.js';
 const PLAYING_CLASS = 'ss-playing';
+/** Marks the preview slide that shows an AI suggestion (value: edit | new). */
+const SUGGESTION_ATTR = 'data-ss-suggestion';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const READY_MESSAGE = 'slidesmith-preview-ready';
@@ -237,6 +240,8 @@ export class PreviewController implements PreviewHost {
   private staleWhileLoading = false;
   /** A rebuild is waiting for reveal.js (also while the "did not start" error is shown). */
   private loading = false;
+  /** An AI suggestion is rendered in the preview (instead of or after the current slide). */
+  private suggestionShown = false;
   readonly selection: SelectionController;
   onState: (state: PreviewState) => void = () => {};
   onSelection: (info: SelectionInfo) => void = () => {};
@@ -370,6 +375,134 @@ export class PreviewController implements PreviewHost {
     }
   }
 
+  /** No editing on the canvas: read-only deck or an AI suggestion is shown. */
+  private blocked(): boolean {
+    const snap = this.session.getSnapshot();
+    return snap.readOnly || snap.locked;
+  }
+
+  // ---- AI suggestions ----
+
+  /**
+   * Show an AI suggestion (a detached slide element) on the canvas instead of the current slide
+   * (`edit`) or as a new slide after it (`new`); null shows the deck again. The suggestion is
+   * stamped like deck content, so badges, Play slide and the step preview work on it, but it is
+   * never selectable (the session is locked meanwhile, and nothing maps back to the deck).
+   */
+  showSuggestion(suggestion: { section: Element; mode: 'edit' | 'new' } | null) {
+    const doc = this.session.doc;
+    if (!doc) return;
+    if (this.suggestionShown) {
+      this.suggestionShown = false;
+      this.patchStructure(this.session.getSnapshot().currentPath);
+    }
+    if (!suggestion) return;
+    this.stopPlaying();
+    this.moveEdit?.end();
+    this.moveEdit = null;
+    this.endCanvasTool();
+    this.stopEditing();
+    this.selection.select([]);
+    const path = this.session.getSnapshot().currentPath;
+    const deckSection = getSlideAt(doc, path);
+    const current = deckSection && this.previewOf(deckSection);
+    const reveal = this.reveal;
+    if (!current || !reveal) return;
+    let target: HTMLElement;
+    if (suggestion.mode === 'edit') target = current;
+    else {
+      target = current.ownerDocument.createElement('section');
+      current.after(target);
+    }
+    for (const a of Array.from(suggestion.section.attributes)) {
+      if (/^data-(?:background|transition|auto-animate)/.test(a.name)) {
+        target.setAttribute(a.name, a.value);
+      }
+    }
+    target.innerHTML = innerHtmlOf(suggestion.section);
+    try {
+      this.stamp(suggestion.section, target);
+    } catch {
+      this.patchStructure(path);
+      return;
+    }
+    this.suggestionShown = true;
+    target.setAttribute(SUGGESTION_ATTR, suggestion.mode);
+    showFragments(target);
+    renderRich(this.window(), target);
+    reveal.sync();
+    const [h = 0, v] = path;
+    if (suggestion.mode === 'edit') this.goTo(path);
+    else if (path.length > 1) reveal.slide(h, (v ?? 0) + 1);
+    else reveal.slide(h + 1);
+    this.badges.update(suggestion.section);
+  }
+
+  /**
+   * Measurements of an inline SVG of the current slide for the AI summary: boxes and path samples
+   * in root SVG units (viewBox space), through CTMs relative to a probe in the root.
+   */
+  svgMeasure(svg: Element): SvgMeasure | null {
+    const root = this.previewOf(svg) as unknown as SVGSVGElement | null;
+    if (!root || typeof root.createSVGPoint !== 'function') return null;
+    const probe = root.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'g');
+    root.appendChild(probe);
+    const rootCtm = (probe as SVGGElement).getCTM();
+    probe.remove();
+    if (!rootCtm) return null;
+    const inv = rootCtm.inverse();
+    const toRoot = (el: SVGGraphicsElement) => {
+      const m = el.getCTM();
+      if (!m) return null;
+      const t = inv.multiply(m);
+      return (x: number, y: number): [number, number] => [
+        t.a * x + t.c * y + t.e,
+        t.b * x + t.d * y + t.f,
+      ];
+    };
+    const graphics = (deckEl: Element) =>
+      this.previewOf(deckEl) as unknown as SVGGraphicsElement | null;
+    return {
+      bbox: (deckEl) => {
+        const el = graphics(deckEl);
+        if (!el || typeof el.getBBox !== 'function') return null;
+        try {
+          const b = el.getBBox();
+          const map = toRoot(el);
+          if (!map || (!b.width && !b.height)) return null;
+          const pts = [
+            map(b.x, b.y),
+            map(b.x + b.width, b.y),
+            map(b.x, b.y + b.height),
+            map(b.x + b.width, b.y + b.height),
+          ];
+          const xs = pts.map((p) => p[0]);
+          const ys = pts.map((p) => p[1]);
+          const x = Math.min(...xs);
+          const y = Math.min(...ys);
+          return [x, y, Math.max(...xs) - x, Math.max(...ys) - y];
+        } catch {
+          return null; // not rendered
+        }
+      },
+      samples: (deckEl) => {
+        const el = graphics(deckEl) as unknown as SVGGeometryElement | null;
+        if (!el || typeof el.getTotalLength !== 'function') return null;
+        try {
+          const len = el.getTotalLength();
+          const map = toRoot(el);
+          if (!map || !len) return null;
+          return Array.from({ length: 12 }, (_, i) => {
+            const p = el.getPointAtLength((len * i) / 11);
+            return map(p.x, p.y);
+          });
+        } catch {
+          return null;
+        }
+      },
+    };
+  }
+
   // ---- building ----
   private stamp(deckRoot: Element, previewRoot: Element) {
     const deckEls = [deckRoot, ...Array.from(deckRoot.querySelectorAll('*'))];
@@ -393,6 +526,7 @@ export class PreviewController implements PreviewHost {
     this.editing = null;
     this.selection.detach();
     const token = ++this.loadToken;
+    this.suggestionShown = false;
     this.staleWhileLoading = false;
     this.loading = true;
     this.setState({ kind: 'loading' });
@@ -441,7 +575,7 @@ export class PreviewController implements PreviewHost {
     const shimScript = copy.createElement('script');
     shimScript.textContent = shim(token);
     core.after(shimScript);
-    if (!this.session.getSnapshot().readOnly) {
+    if (!this.blocked()) {
       const moveable = copy.createElement('script');
       moveable.setAttribute('src', MOVEABLE_URL);
       shimScript.after(moveable);
@@ -514,7 +648,7 @@ export class PreviewController implements PreviewHost {
 
   /** Mark the selectable elements of all slides (hover outline). */
   private markSelectable(root?: Element) {
-    if (this.session.getSnapshot().readOnly) return;
+    if (this.blocked()) return;
     const doc = this.session.doc;
     const container = doc && getSlidesContainer(doc);
     if (!container) return;
@@ -582,6 +716,7 @@ export class PreviewController implements PreviewHost {
 
   /** Re-render all slides after a structure change, without reloading reveal.js. */
   private patchStructure(path: number[]) {
+    this.suggestionShown = false;
     const doc = this.session.doc;
     const deckContainer = doc && getSlidesContainer(doc);
     const previewContainer = deckContainer && this.previewOf(deckContainer);
@@ -709,7 +844,7 @@ export class PreviewController implements PreviewHost {
       if (this.editing.contains(target)) return; // placing the caret / selecting text
       this.stopEditing();
     }
-    if (this.session.getSnapshot().readOnly) return;
+    if (this.blocked()) return;
     const el = this.selection.positionableFor(target);
     if (!el) {
       this.selection.select([]);
@@ -825,7 +960,7 @@ export class PreviewController implements PreviewHost {
     selectAll = false,
     at: 'start' | 'end' = 'end',
   ) {
-    if (this.session.getSnapshot().readOnly) return;
+    if (this.blocked()) return;
     if (this.editing && this.editing !== block) this.stopEditing();
     // Rendered math goes back to its LaTeX source while the block is edited.
     const deckBlock = this.deckOf(block);
@@ -876,7 +1011,7 @@ export class PreviewController implements PreviewHost {
   }
 
   openSpecialEditor(el: Element): boolean {
-    if (this.session.getSnapshot().readOnly) return false;
+    if (this.blocked()) return false;
     if (isCodeBlock(el)) {
       this.onEditCode(el);
       return true;
@@ -967,7 +1102,12 @@ export class PreviewController implements PreviewHost {
   currentDeckSlide(): Element | null {
     const current = this.reveal?.getCurrentSlide();
     const deckEl = current ? this.deckOf(current) : undefined;
-    return deckEl ? closestSlide(deckEl) : null;
+    if (!deckEl) return null;
+    // A shown AI suggestion is a detached slide (no path in the deck).
+    return (
+      closestSlide(deckEl) ??
+      (this.suggestionShown && deckEl.localName === 'section' ? deckEl : null)
+    );
   }
 
   // ---- toolbar commands ----
@@ -1217,7 +1357,7 @@ export class PreviewController implements PreviewHost {
     const section = this.currentDeckSlide();
     const slides = this.slidesPreview();
     const win = this.window();
-    if (!section || !slides || !win || this.playing || this.session.getSnapshot().readOnly) {
+    if (!section || !slides || !win || this.playing || this.blocked()) {
       return false;
     }
     this.editMoveStep(null);
@@ -1417,7 +1557,7 @@ export class PreviewController implements PreviewHost {
     const el = selected.length === 1 ? selected[0]! : null;
     const p = el && readShape(el);
     if (!el || !p || this.canvasTool || this.playing || this.editing) return;
-    if (this.session.getSnapshot().readOnly) return;
+    if (this.blocked()) return;
     const preview = this.previewOf(el) as HTMLElement | null;
     const svg = preview?.querySelector(':scope > svg') as SVGSVGElement | null;
     const slides = this.slidesPreview();

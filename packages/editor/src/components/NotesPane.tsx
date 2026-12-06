@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { cleanEditedHtml, findNotes, NODE_ID_ATTR, slidePath } from '@slidesmith/deck-core';
 import type { DeckSession } from '../session/DeckSession';
+import { AiNotesMenu, AiNotesProposal } from './ai/AiNotes';
+import { useAi } from './ai/context';
 
 interface Props {
   session: DeckSession;
@@ -39,6 +41,8 @@ export function NotesPane({
   onEnableSpeakerView,
 }: Props) {
   const [collapsed, setCollapsed] = useState(storedCollapsed);
+  const aiPending = useAi()?.state.pending;
+  const hasProposal = aiPending?.kind === 'notes' && aiPending.section === section;
   const editor = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const ids = useRef(new Map<string, Element>());
@@ -136,7 +140,10 @@ export function NotesPane({
   const editable = !readOnly && !!section;
 
   return (
-    <section className={`notes-pane${collapsed ? ' collapsed' : ''}`} aria-label="Speaker notes">
+    <section
+      className={`notes-pane${collapsed ? ' collapsed' : ''}${hasProposal ? ' has-proposal' : ''}`}
+      aria-label="Speaker notes"
+    >
       <div className="notes-head">
         <button type="button" className="link" onClick={toggle} aria-expanded={!collapsed}>
           {collapsed ? '▸' : '▾'} Speaker notes
@@ -176,6 +183,17 @@ export function NotesPane({
             </button>
           </span>
         )}
+        {!collapsed && kind !== 'multiple' && (
+          <AiNotesMenu
+            hasNotes={
+              !!notes &&
+              (notes.kind === 'aside'
+                ? !!notes.element.textContent?.trim()
+                : notes.kind === 'attribute' && !!notes.text.trim())
+            }
+            disabled={!editable}
+          />
+        )}
         <div className="spacer" />
         {!collapsed &&
           (hasNotesPlugin ? (
@@ -191,6 +209,7 @@ export function NotesPane({
             </button>
           ))}
       </div>
+      {!collapsed && <AiNotesProposal section={section} />}
       {!collapsed && kind === 'multiple' && (
         <p className="muted small notes-body">
           This slide has several notes blocks. Edit them with “Edit HTML”.

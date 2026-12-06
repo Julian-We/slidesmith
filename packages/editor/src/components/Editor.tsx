@@ -10,7 +10,11 @@ import {
   slideTitle,
   type PluginStatus,
 } from '@slidesmith/deck-core';
+import { api } from '../api';
 import { PreviewController, type PreviewState } from '../preview/PreviewController';
+import { AiSession } from '../session/AiSession';
+import { AiContext } from './ai/context';
+import { SuggestionBar } from './SuggestionBar';
 import type { SelectionCommands, SelectionInfo } from '../preview/SelectionController';
 import type { DeckSession, SessionSnapshot } from '../session/DeckSession';
 import { Banners } from './Banners';
@@ -72,9 +76,16 @@ const NO_SELECTION: SelectionInfo = {
   fragment: { effect: null, isList: false, oneByOne: false },
 };
 
-export function Editor({ session, snap }: Props) {
+export function Editor({ session, snap: realSnap }: Props) {
+  // While an AI suggestion is shown the deck is locked: the UI behaves as read-only.
+  const snap = useMemo(
+    () => (realSnap.locked ? { ...realSnap, readOnly: true } : realSnap),
+    [realSnap],
+  );
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const controllerRef = useRef<PreviewController | null>(null);
+  const [ai] = useState(() => new AiSession(api, session));
+  useEffect(() => void ai.checkStatus(), [ai]);
   const [preview, setPreview] = useState<PreviewState>({ kind: 'loading' });
   const [selection, setSelection] = useState<SelectionInfo>(NO_SELECTION);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -129,9 +140,13 @@ export function Editor({ session, snap }: Props) {
     controller.onShapeTool = setShapeTool;
     controller.onPointsShape = setPointsShape;
     controllerRef.current = controller;
+    ai.attach(controller);
     void controller.rebuild();
-    return () => controller.dispose();
-  }, [session]);
+    return () => {
+      ai.attach(null);
+      controller.dispose();
+    };
+  }, [session, ai]);
 
   // Shortcuts when the focus is in the editor UI rather than in the preview.
   useEffect(() => {
@@ -328,223 +343,232 @@ export function Editor({ session, snap }: Props) {
   );
 
   return (
-    <div className="app">
-      <Toolbar
-        snap={snap}
-        panel={panel}
-        onTogglePanel={togglePanel}
-        inspectorOpen={inspectorOpen}
-        onToggleInspector={toggleInspector}
-        onTheme={(name) => {
-          commit();
-          session.setTheme(name);
-        }}
-        onCode={addCode}
-        onMath={() => withPlugin('math', 'add an equation', () => setMathEdit({ el: null }))}
-        onUndo={() => {
-          commit();
-          session.undo();
-        }}
-        onRedo={() => {
-          commit();
-          session.redo();
-        }}
-        onTextBox={() => controllerRef.current?.addTextBox()}
-        shapeTool={shapeTool}
-        onShape={(tool) => {
-          commit();
-          controllerRef.current?.drawShape(tool);
-        }}
-        onCancelShape={() => controllerRef.current?.cancelShapeTool()}
-        onImages={(files) => addImages(files)}
-        onPresent={() => void present()}
-      />
-      <Banners
-        session={session}
-        snap={snap}
-        preview={preview}
-        uploadError={uploadError}
-        onDismissUploadError={() => setUploadError(null)}
-      />
-      <input
-        ref={placeholderInput}
-        type="file"
-        accept={IMAGE_ACCEPT}
-        hidden
-        data-testid="placeholder-image-input"
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = '';
-          if (files.length) addImages(files);
-        }}
-      />
-      <div className={`workspace${panel ? ' with-html' : inspectorOpen ? ' with-inspector' : ''}`}>
-        <SlideList
-          session={session}
-          slides={snap.slides}
-          currentPath={snap.currentPath}
-          leafCount={snap.leafCount}
-          readOnly={snap.readOnly}
-          onSelect={(path) => session.navigate(path)}
-          onAddSlide={(where) => {
-            controllerRef.current?.stopEditing();
-            setPicker(where);
+    <AiContext.Provider value={ai}>
+      <div className="app">
+        <Toolbar
+          snap={snap}
+          panel={panel}
+          onTogglePanel={togglePanel}
+          inspectorOpen={inspectorOpen}
+          onToggleInspector={toggleInspector}
+          onTheme={(name) => {
+            commit();
+            session.setTheme(name);
           }}
-          onSaveTemplate={(path) => {
-            controllerRef.current?.stopEditing();
-            setSaveTemplate(path);
+          onCode={addCode}
+          onMath={() => withPlugin('math', 'add an equation', () => setMathEdit({ el: null }))}
+          onUndo={() => {
+            commit();
+            session.undo();
           }}
-          onDuplicateWithEndState={duplicateWithEndState}
+          onRedo={() => {
+            commit();
+            session.redo();
+          }}
+          onTextBox={() => controllerRef.current?.addTextBox()}
+          shapeTool={shapeTool}
+          onShape={(tool) => {
+            commit();
+            controllerRef.current?.drawShape(tool);
+          }}
+          onCancelShape={() => controllerRef.current?.cancelShapeTool()}
+          onImages={(files) => addImages(files)}
+          onPresent={() => void present()}
         />
-        <main className="stage-column">
-          <div
-            className="stage"
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              const files = Array.from(e.dataTransfer.files).filter(isImportableImage);
-              if (files.length) addImages(files);
-            }}
-          >
-            <iframe ref={iframeRef} title="Slide preview" className="preview-frame" />
-            {preview.kind === 'loading' && <div className="stage-overlay">Loading preview…</div>}
-          </div>
-          <NotesPane
+        <Banners
+          session={session}
+          snap={realSnap}
+          preview={preview}
+          uploadError={uploadError}
+          onDismissUploadError={() => setUploadError(null)}
+        />
+        <input
+          ref={placeholderInput}
+          type="file"
+          accept={IMAGE_ACCEPT}
+          hidden
+          data-testid="placeholder-image-input"
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            if (files.length) addImages(files);
+          }}
+        />
+        <div
+          className={`workspace${panel ? ' with-html' : inspectorOpen ? ' with-inspector' : ''}`}
+        >
+          <SlideList
             session={session}
-            section={currentSlide}
-            revision={snap.revision}
+            slides={snap.slides}
+            currentPath={snap.currentPath}
+            leafCount={snap.leafCount}
             readOnly={snap.readOnly}
-            hasNotesPlugin={snap.plugins.notes}
-            onEnableSpeakerView={() => withPlugin('notes', 'use the speaker view', () => {})}
+            onSelect={(path) => session.navigate(path)}
+            onAddSlide={(where) => {
+              controllerRef.current?.stopEditing();
+              setPicker(where);
+            }}
+            onSaveTemplate={(path) => {
+              controllerRef.current?.stopEditing();
+              setSaveTemplate(path);
+            }}
+            onDuplicateWithEndState={duplicateWithEndState}
           />
-        </main>
-        {panel === 'html' && currentSlide && (
-          <Suspense fallback={<aside className="html-panel">Loading editor…</aside>}>
-            <HtmlEditor
-              key={`${snap.currentPath.join('.')}@${snap.revision}`}
-              label={`Slide ${snap.currentPath.map((n) => n + 1).join('.')}`}
-              initial={outerHtmlOf(currentSlide)}
-              onFormat={(text) => formatSlidesHtml(text, lineIndent(currentSlide))}
-              readOnly={snap.readOnly}
-              onApply={(html) => session.replaceSlide(snap.currentPath, html)}
-              onClose={() => setPanel(null)}
+          <main className="stage-column">
+            <SuggestionBar
+              playing={playing}
+              onPlay={() => void controllerRef.current?.playSlide()}
+              onStop={() => controllerRef.current?.stopPlaying()}
             />
-          </Suspense>
-        )}
-        {panel === 'css' && (
-          <Suspense fallback={<aside className="html-panel">Loading editor…</aside>}>
-            <CssEditor
-              readOnly={snap.readOnly}
-              hasLink={snap.hasCustomCssLink}
-              onAddLink={() => session.addCustomCssLink()}
-              onSaved={() => controllerRef.current?.reloadCustomCss()}
-              onClose={() => setPanel(null)}
-            />
-          </Suspense>
-        )}
-        {!panel && inspectorOpen && (
-          <Inspector
-            session={session}
-            snap={snap}
-            section={currentSlide}
-            info={selection}
-            selection={commands}
-            onShowStep={showStep}
-            onError={setUploadError}
-            onCustomCssSaved={() => controllerRef.current?.reloadCustomCss()}
-            onHide={() => showInspector(false)}
-            anim={animActions}
-            onHighlightLayer={highlightLayer}
-            onMakeAnimatable={makeAnimatable}
-            onEditShapePoints={(el) => controllerRef.current?.editShapePoints(el)}
-            onMeasureScale={(done) => controllerRef.current?.measureScale(done) ?? false}
-            pointsShape={pointsShape}
-          />
-        )}
-        {panel === 'code' && codeTarget?.isConnected && (
-          <Suspense fallback={<aside className="html-panel">Loading editor…</aside>}>
-            <CodePanel
+            <div
+              className="stage"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const files = Array.from(e.dataTransfer.files).filter(isImportableImage);
+                if (files.length) addImages(files);
+              }}
+            >
+              <iframe ref={iframeRef} title="Slide preview" className="preview-frame" />
+              {preview.kind === 'loading' && <div className="stage-overlay">Loading preview…</div>}
+            </div>
+            <NotesPane
               session={session}
-              pre={codeTarget}
+              section={currentSlide}
               revision={snap.revision}
               readOnly={snap.readOnly}
-              hasHighlightPlugin={snap.plugins.highlight}
-              onEnablePlugins={() => withPlugin('highlight', 'highlight code', () => {})}
-              onClose={() => setPanel(null)}
+              hasNotesPlugin={snap.plugins.notes}
+              onEnableSpeakerView={() => withPlugin('notes', 'use the speaker view', () => {})}
             />
-          </Suspense>
+          </main>
+          {panel === 'html' && currentSlide && (
+            <Suspense fallback={<aside className="html-panel">Loading editor…</aside>}>
+              <HtmlEditor
+                key={`${snap.currentPath.join('.')}@${snap.revision}`}
+                label={`Slide ${snap.currentPath.map((n) => n + 1).join('.')}`}
+                initial={outerHtmlOf(currentSlide)}
+                onFormat={(text) => formatSlidesHtml(text, lineIndent(currentSlide))}
+                readOnly={snap.readOnly}
+                onApply={(html) => session.replaceSlide(snap.currentPath, html)}
+                onClose={() => setPanel(null)}
+              />
+            </Suspense>
+          )}
+          {panel === 'css' && (
+            <Suspense fallback={<aside className="html-panel">Loading editor…</aside>}>
+              <CssEditor
+                readOnly={snap.readOnly}
+                hasLink={snap.hasCustomCssLink}
+                onAddLink={() => session.addCustomCssLink()}
+                onSaved={() => controllerRef.current?.reloadCustomCss()}
+                onClose={() => setPanel(null)}
+              />
+            </Suspense>
+          )}
+          {!panel && inspectorOpen && (
+            <Inspector
+              session={session}
+              snap={snap}
+              section={currentSlide}
+              info={selection}
+              selection={commands}
+              onShowStep={showStep}
+              onError={setUploadError}
+              onCustomCssSaved={() => controllerRef.current?.reloadCustomCss()}
+              onHide={() => showInspector(false)}
+              anim={animActions}
+              onHighlightLayer={highlightLayer}
+              onMakeAnimatable={makeAnimatable}
+              onEditShapePoints={(el) => controllerRef.current?.editShapePoints(el)}
+              onMeasureScale={(done) => controllerRef.current?.measureScale(done) ?? false}
+              pointsShape={pointsShape}
+            />
+          )}
+          {panel === 'code' && codeTarget?.isConnected && (
+            <Suspense fallback={<aside className="html-panel">Loading editor…</aside>}>
+              <CodePanel
+                session={session}
+                pre={codeTarget}
+                revision={snap.revision}
+                readOnly={snap.readOnly}
+                hasHighlightPlugin={snap.plugins.highlight}
+                onEnablePlugins={() => withPlugin('highlight', 'highlight code', () => {})}
+                onClose={() => setPanel(null)}
+              />
+            </Suspense>
+          )}
+        </div>
+        {mathEdit && (
+          <MathDialog
+            title={mathEdit.el ? 'Edit equation' : 'New equation'}
+            initial={(mathEdit.el && readMathBlock(mathEdit.el)) ?? ''}
+            onClose={() => setMathEdit(null)}
+            onSave={(latex) => {
+              const target = mathEdit.el;
+              setMathEdit(null);
+              if (target) session.updateMathBlock(target, latex);
+              else {
+                const section = slideNow();
+                const el = section && session.addMathBlock(section, latex, canvas());
+                if (el) controllerRef.current?.selection.select([el]);
+              }
+            }}
+          />
+        )}
+        {pluginPrompt && (
+          <PluginDialog
+            session={session}
+            snap={snap}
+            purpose={pluginPrompt.purpose}
+            plugin={pluginPrompt.plugin}
+            onClose={() => setPluginPrompt(null)}
+            onDone={() => {
+              const then = pluginPrompt.then;
+              setPluginPrompt(null);
+              then();
+            }}
+          />
+        )}
+        {picker && session.doc && (
+          <TemplatePicker
+            doc={session.doc}
+            revealExternal={snap.revealStatus === 'external'}
+            title={'below' in picker ? 'New vertical slide' : 'New slide'}
+            readOnly={snap.readOnly}
+            onClose={() => setPicker(null)}
+            onPick={(html) => {
+              const where = picker;
+              setPicker(null);
+              const canvas = controllerRef.current?.canvasSize() ?? { width: 1920, height: 1080 };
+              session.addSlideFromTemplate(html, where, canvas).catch((err: unknown) => {
+                setUploadError(err instanceof Error ? err.message : String(err));
+              });
+            }}
+          />
+        )}
+        {saveTemplate && session.doc && (
+          <SaveTemplateDialog
+            session={session}
+            path={saveTemplate}
+            defaultName={(() => {
+              const s = getSlideAt(session.doc, saveTemplate);
+              return (s && slideTitle(s)) || 'My template';
+            })()}
+            onClose={() => setSaveTemplate(null)}
+            onSaved={() => setSaveTemplate(null)}
+          />
+        )}
+        {pdfAsk && (
+          <PdfPageDialog
+            name={pdfAsk.name}
+            pages={pdfAsk.pages}
+            onDone={(page) => {
+              pdfAsk.resolve(page);
+              setPdfAsk(null);
+            }}
+          />
         )}
       </div>
-      {mathEdit && (
-        <MathDialog
-          title={mathEdit.el ? 'Edit equation' : 'New equation'}
-          initial={(mathEdit.el && readMathBlock(mathEdit.el)) ?? ''}
-          onClose={() => setMathEdit(null)}
-          onSave={(latex) => {
-            const target = mathEdit.el;
-            setMathEdit(null);
-            if (target) session.updateMathBlock(target, latex);
-            else {
-              const section = slideNow();
-              const el = section && session.addMathBlock(section, latex, canvas());
-              if (el) controllerRef.current?.selection.select([el]);
-            }
-          }}
-        />
-      )}
-      {pluginPrompt && (
-        <PluginDialog
-          session={session}
-          snap={snap}
-          purpose={pluginPrompt.purpose}
-          plugin={pluginPrompt.plugin}
-          onClose={() => setPluginPrompt(null)}
-          onDone={() => {
-            const then = pluginPrompt.then;
-            setPluginPrompt(null);
-            then();
-          }}
-        />
-      )}
-      {picker && session.doc && (
-        <TemplatePicker
-          doc={session.doc}
-          revealExternal={snap.revealStatus === 'external'}
-          title={'below' in picker ? 'New vertical slide' : 'New slide'}
-          readOnly={snap.readOnly}
-          onClose={() => setPicker(null)}
-          onPick={(html) => {
-            const where = picker;
-            setPicker(null);
-            const canvas = controllerRef.current?.canvasSize() ?? { width: 1920, height: 1080 };
-            session.addSlideFromTemplate(html, where, canvas).catch((err: unknown) => {
-              setUploadError(err instanceof Error ? err.message : String(err));
-            });
-          }}
-        />
-      )}
-      {saveTemplate && session.doc && (
-        <SaveTemplateDialog
-          session={session}
-          path={saveTemplate}
-          defaultName={(() => {
-            const s = getSlideAt(session.doc, saveTemplate);
-            return (s && slideTitle(s)) || 'My template';
-          })()}
-          onClose={() => setSaveTemplate(null)}
-          onSaved={() => setSaveTemplate(null)}
-        />
-      )}
-      {pdfAsk && (
-        <PdfPageDialog
-          name={pdfAsk.name}
-          pages={pdfAsk.pages}
-          onDone={(page) => {
-            pdfAsk.resolve(page);
-            setPdfAsk(null);
-          }}
-        />
-      )}
-    </div>
+    </AiContext.Provider>
   );
 }

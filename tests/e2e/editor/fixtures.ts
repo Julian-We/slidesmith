@@ -18,6 +18,17 @@ export interface DeckServer {
   templatesDir: string;
   read(path?: string): string;
   write(path: string, content: string): void;
+  /** Fake AI (with `ai` option): queue answers, read the last request the server received. */
+  aiQueue(...answers: FakeAiAnswer[]): void;
+  aiLastRequest(): { system: string; prompt: string; model: string; schema: boolean } | null;
+}
+
+/** One canned answer of the fake AI runner (server `SLIDESMITH_AI_FAKE`). */
+export interface FakeAiAnswer {
+  text?: string;
+  structured?: unknown;
+  delayMs?: number;
+  error?: { code: string; message: string };
 }
 
 interface StartOptions {
@@ -27,6 +38,8 @@ interface StartOptions {
   withLib?: boolean;
   /** Use this user templates folder (to share one between two servers). */
   templatesDir?: string;
+  /** Run the server with the fake AI runner (never real calls). */
+  ai?: boolean;
 }
 
 export const test = base.extend<{
@@ -48,9 +61,11 @@ export const test = base.extend<{
   startDeck: async ({}, use) => {
     const procs: ChildProcess[] = [];
     const dirs: string[] = [];
-    await use(async ({ files = {}, withLib = false, templatesDir: sharedTemplates } = {}) => {
+    await use(async ({ files = {}, withLib = false, templatesDir: sharedTemplates, ai } = {}) => {
       const dir = mkdtempSync(join(tmpdir(), 'slidesmith-e2e-'));
       dirs.push(dir);
+      const aiDir = mkdtempSync(join(tmpdir(), 'slidesmith-e2e-ai-'));
+      dirs.push(aiDir);
       let templatesDir = sharedTemplates;
       if (!templatesDir) {
         templatesDir = mkdtempSync(join(tmpdir(), 'slidesmith-e2e-templates-'));
@@ -61,9 +76,13 @@ export const test = base.extend<{
         writeFileSync(join(dir, path), content);
       }
       if (withLib) cpSync(join(repo, 'build/vendor'), join(dir, 'lib'), { recursive: true });
+      const env = { ...process.env };
+      // Never a real AI call from tests: no token, and the fake runner when asked for.
+      delete env.CLAUDE_CODE_OAUTH_TOKEN;
+      if (ai) env.SLIDESMITH_AI_FAKE = aiDir;
       const proc = spawn('node', [join(repo, 'packages/server/dist/main.js')], {
         env: {
-          ...process.env,
+          ...env,
           PORT: '0',
           HOST: '127.0.0.1',
           SLIDESMITH_DECK_DIR: dir,
@@ -91,6 +110,23 @@ export const test = base.extend<{
         templatesDir,
         read: (path = 'index.html') => readFileSync(join(dir, path), 'utf8'),
         write: (path, content) => writeFileSync(join(dir, path), content),
+        aiQueue: (...answers) => {
+          const file = join(aiDir, 'queue.json');
+          let queue: FakeAiAnswer[] = [];
+          try {
+            queue = JSON.parse(readFileSync(file, 'utf8')) as FakeAiAnswer[];
+          } catch {
+            // no queue yet
+          }
+          writeFileSync(file, JSON.stringify([...queue, ...answers]));
+        },
+        aiLastRequest: () => {
+          try {
+            return JSON.parse(readFileSync(join(aiDir, 'last-request.json'), 'utf8'));
+          } catch {
+            return null;
+          }
+        },
       };
     });
     for (const p of procs) p.kill('SIGTERM');

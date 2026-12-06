@@ -1,3 +1,4 @@
+import { AiAnimSuggest } from '../ai/AiAnimSuggest';
 import { useEffect, useState } from 'react';
 import {
   ANIM_TRIGGERS,
@@ -63,7 +64,7 @@ interface Props {
   actions: AnimActions;
 }
 
-const TYPE_LABELS: Record<AnimType, string> = {
+export const TYPE_LABELS: Record<AnimType, string> = {
   appear: 'Appear',
   disappear: 'Disappear',
   highlight: 'Highlight',
@@ -75,13 +76,13 @@ const TYPE_LABELS: Record<AnimType, string> = {
   path: 'Follow path',
   loop: 'Loop',
 };
-const TRIGGER_LABELS: Record<AnimTrigger, string> = {
+export const TRIGGER_LABELS: Record<AnimTrigger, string> = {
   click: 'On click',
   'with-previous': 'With previous',
   'after-previous': 'After previous',
   entry: 'On slide entry',
 };
-const LOOP_LABELS: Record<LoopEffect, string> = {
+export const LOOP_LABELS: Record<LoopEffect, string> = {
   pulse: 'Pulse',
   wiggle: 'Wiggle',
   blink: 'Blink',
@@ -546,6 +547,11 @@ export function SvgAnimPanel(props: Props) {
           >
             + Add animation
           </button>
+          <AiAnimSuggest
+            svg={svg}
+            disabled={readOnly || !!error}
+            withSvgAnim={actions.withSvgAnim}
+          />
         </>
       )}
       {items.length > 0 ? (

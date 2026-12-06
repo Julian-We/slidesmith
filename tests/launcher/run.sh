@@ -101,6 +101,13 @@ esac
 
 if curl -fsS -o /dev/null "${url}"; then ok "editor page served"; else bad "editor page not served"; fi
 
+# No token in this test's config folder: AI is reported unavailable (no call is ever made).
+ai_status=$(curl -fsS "${url}api/ai/status" || true)
+case "$ai_status" in
+  *'"available":false'*) ok "AI status: unavailable without a token" ;;
+  *) bad "AI status: $ai_status" ;;
+esac
+
 # Create a deck and save an edit through the API, as the editor does.
 json_field() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s)[process.argv[1]]))' "$1"; }
 created="$(curl -fsS -X POST -H 'content-type: application/json' -d '{"title":"Launcher test"}' "${url}api/deck/create")"

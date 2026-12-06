@@ -17,6 +17,29 @@ import {
 } from './deck-files';
 import { deleteTemplate, listTemplates, saveTemplate } from './template-files';
 import { pdfToSvg } from './pdf';
+import {
+  AI_MODELS,
+  AiError,
+  DEFAULT_AI_MODEL,
+  fakeRunner,
+  sdkRunner,
+  serializedRunner,
+  type AiModel,
+  type AiRequest,
+  type AiResult,
+  type AiRunner,
+} from './ai';
+import {
+  AI_ANIM_SCHEMA,
+  ANIM_SYSTEM_PROMPT,
+  animPrompt,
+  NOTES_SYSTEM_PROMPT,
+  notesPrompt,
+  slidePrompt,
+  slideSystemPrompt,
+  type AnimAiInput,
+  type SlideAiInput,
+} from './ai-prompts';
 
 export interface DeckStatus {
   /** Path shown to the user (the host folder when started by the launcher). */
@@ -79,7 +102,13 @@ function sendDeckError(reply: FastifyReply, err: unknown) {
   throw err;
 }
 
-export async function buildApp(config: Config, opts: { logger?: boolean } = {}) {
+export async function buildApp(config: Config, opts: { logger?: boolean; ai?: AiRunner } = {}) {
+  const ai = serializedRunner(
+    opts.ai ??
+      (process.env.SLIDESMITH_AI_FAKE
+        ? fakeRunner(process.env.SLIDESMITH_AI_FAKE)
+        : sdkRunner(process.env)),
+  );
   const app: FastifyInstance = Fastify({
     logger: opts.logger ?? false,
     bodyLimit: 64 * 1024 * 1024, // decks with inlined SVG can be large
@@ -276,6 +305,151 @@ export async function buildApp(config: Config, opts: { logger?: boolean } = {}) 
     } catch (err) {
       return sendDeckError(reply, err);
     }
+  });
+
+  // ---- AI (Phase 6): explicit user actions only ----
+
+  app.get('/api/ai/status', async () => ({
+    available: ai.available(),
+    models: AI_MODELS,
+    defaultModel: DEFAULT_AI_MODEL,
+  }));
+
+  /** Run one AI call for a request; aborted when the client goes away. */
+  const aiCall = async (
+    reply: FastifyReply,
+    req: Omit<AiRequest, 'signal'>,
+  ): Promise<AiResult | undefined> => {
+    const controller = new AbortController();
+    reply.raw.on('close', () => {
+      if (!reply.raw.writableFinished) controller.abort();
+    });
+    try {
+      return await ai.run({ ...req, signal: controller.signal });
+    } catch (err) {
+      if (!(err instanceof AiError)) throw err;
+      void reply.code(err.status).send({
+        error: err.code,
+        message: err.message,
+        ...(err.resetsAt ? { resetsAt: err.resetsAt } : {}),
+      });
+      return undefined;
+    }
+  };
+  const modelOf = (v: unknown): AiModel =>
+    (AI_MODELS as readonly unknown[]).includes(v) ? (v as AiModel) : DEFAULT_AI_MODEL;
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+  const AI_BODY = { bodyLimit: 4 * 1024 * 1024 };
+
+  app.post('/api/ai/slide', AI_BODY, async (request, reply) => {
+    const b = (request.body ?? {}) as Record<string, unknown>;
+    const instruction = text(b.instruction, 4000).trim();
+    const slide = text(b.slide, 400_000);
+    if (!instruction || !slide.includes('<section')) {
+      return reply
+        .code(400)
+        .send({ error: 'bad-request', message: 'Instruction and slide needed' });
+    }
+    const c = (b.canvas ?? {}) as { width?: unknown; height?: unknown };
+    const canvas = {
+      width: Number.isFinite(c.width) ? Math.round(c.width as number) : 1920,
+      height: Number.isFinite(c.height) ? Math.round(c.height as number) : 1080,
+    };
+    const r = b.refine as { suggestion?: unknown; instructions?: unknown } | undefined;
+    const input: SlideAiInput = {
+      mode: b.mode === 'new' ? 'new' : 'edit',
+      instruction,
+      slide,
+      outline: text(b.outline, 20000),
+      theme: text(b.theme, 100),
+      canvas,
+      focus: text(b.focus, 200) || undefined,
+      refine:
+        r && typeof r.suggestion === 'string' && Array.isArray(r.instructions)
+          ? {
+              suggestion: text(r.suggestion, 400_000),
+              instructions: r.instructions.map((s) => text(s, 4000)).slice(0, 20),
+            }
+          : undefined,
+    };
+    const out = await aiCall(reply, {
+      system: slideSystemPrompt(canvas),
+      prompt: slidePrompt(input),
+      model: modelOf(b.model),
+    });
+    return out && { text: out.text };
+  });
+
+  app.post('/api/ai/notes', AI_BODY, async (request, reply) => {
+    const b = (request.body ?? {}) as Record<string, unknown>;
+    const actions = ['draft', 'improve', 'shorten', 'custom'] as const;
+    const action = actions.find((a) => a === b.action);
+    const instruction = text(b.instruction, 4000).trim();
+    if (!action || (action === 'custom' && !instruction)) {
+      return reply.code(400).send({ error: 'bad-request', message: 'Unknown notes action' });
+    }
+    const r = b.refine as { proposal?: unknown; instructions?: unknown } | undefined;
+    const out = await aiCall(reply, {
+      system: NOTES_SYSTEM_PROMPT,
+      prompt: notesPrompt({
+        action,
+        instruction,
+        slideText: text(b.slideText, 40000),
+        notes: text(b.notes, 40000),
+        outline: text(b.outline, 20000),
+        refine:
+          r && typeof r.proposal === 'string' && Array.isArray(r.instructions)
+            ? {
+                proposal: text(r.proposal, 40000),
+                instructions: r.instructions.map((s) => text(s, 4000)).slice(0, 20),
+              }
+            : undefined,
+      }),
+      model: modelOf(b.model),
+    });
+    return out && { text: out.text };
+  });
+
+  app.post('/api/ai/animation', AI_BODY, async (request, reply) => {
+    const b = (request.body ?? {}) as Record<string, unknown>;
+    const instruction = text(b.instruction, 4000).trim();
+    if (!instruction || !b.summary || typeof b.summary !== 'object') {
+      return reply.code(400).send({ error: 'bad-request', message: 'Instruction and SVG needed' });
+    }
+    const r = b.refine as { proposal?: unknown; instructions?: unknown } | undefined;
+    const out = await aiCall(reply, {
+      system: ANIM_SYSTEM_PROMPT,
+      prompt: animPrompt({
+        instruction,
+        summary: b.summary as AnimAiInput['summary'],
+        refine:
+          r && Array.isArray(r.instructions)
+            ? {
+                proposal: r.proposal,
+                instructions: r.instructions.map((s) => text(s, 4000)).slice(0, 20),
+              }
+            : undefined,
+      }),
+      model: modelOf(b.model),
+      schema: AI_ANIM_SCHEMA as unknown as Record<string, unknown>,
+    });
+    if (!out) return;
+    let result = out.structured;
+    if (result === undefined) {
+      // Fallback: JSON in the text (fenced or bare).
+      const m = /\{[\s\S]*\}/.exec(out.text);
+      try {
+        result = m ? JSON.parse(m[0]) : undefined;
+      } catch {
+        result = undefined;
+      }
+    }
+    if (result === undefined) {
+      return reply
+        .code(502)
+        .send({ error: 'ai-failed', message: 'The answer was not valid JSON.' });
+    }
+    return { result };
   });
 
   app.post('/api/deck/lib', async (_request, reply) => {

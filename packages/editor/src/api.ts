@@ -29,10 +29,23 @@ export interface TemplateFile {
 export class ApiError extends Error {
   constructor(
     readonly status: number,
-    readonly body: { error?: string; message?: string; version?: string | null },
+    readonly body: { error?: string; message?: string; version?: string | null; resetsAt?: number },
   ) {
     super(body.message ?? body.error ?? `HTTP ${status}`);
   }
+}
+
+export interface AiStatus {
+  available: boolean;
+  models: string[];
+  defaultModel: string;
+}
+
+/** Error body of the AI routes. */
+export interface AiErrorBody {
+  error?: string;
+  message?: string;
+  resetsAt?: number;
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -77,6 +90,26 @@ export const api = {
     request<{ pages: number; path?: string }>('/api/assets/pdf-to-svg', {
       method: 'POST',
       body: JSON.stringify({ path, page }),
+    }),
+  aiStatus: () => request<AiStatus>('/api/ai/status'),
+  /** Slide edit / new slide: the AI's raw answer (validated by the editor). */
+  aiSlide: (body: Record<string, unknown>, signal?: AbortSignal) =>
+    request<{ text: string }>('/api/ai/slide', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal,
+    }),
+  aiNotes: (body: Record<string, unknown>, signal?: AbortSignal) =>
+    request<{ text: string }>('/api/ai/notes', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal,
+    }),
+  aiAnimation: (body: Record<string, unknown>, signal?: AbortSignal) =>
+    request<{ result: unknown }>('/api/ai/animation', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal,
     }),
   uploadAsset: async (file: Blob, name: string) => {
     const res = await fetch('/api/assets', {

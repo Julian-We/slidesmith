@@ -71,7 +71,14 @@ export {
   type Step,
   type StepItem,
 } from './fragments';
-export { findNotes, setNotesHtml, type SlideNotes } from './notes';
+export {
+  findNotes,
+  notesHtmlForAi,
+  sanitizeNotesHtml,
+  setNotesHtml,
+  slideTextForAi,
+  type SlideNotes,
+} from './notes';
 export { insertChildIndented, formatSlide, lineIndent } from './format';
 export {
   getSlideNumberStyle,
@@ -182,3 +189,5 @@ export * from './shapes';
 export * from './shape-geometry';
 export * from './scale';
 export * from './path-data';
+export * from './ai-slide';
+export * from './ai-anim';

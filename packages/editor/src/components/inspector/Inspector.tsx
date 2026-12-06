@@ -3,6 +3,7 @@ import { isInlineSvg, isShape, shapeSvg } from '@slidesmith/deck-core';
 import type { SelectionCommands, SelectionInfo } from '../../preview/SelectionController';
 import type { DeckSession, SessionSnapshot } from '../../session/DeckSession';
 import { AnimateTab, type AnimateMode } from './AnimateTab';
+import { AiTab } from './AiTab';
 import { DesignTab } from './DesignTab';
 import { LayersTab } from './LayersTab';
 import { SetupTab } from './SetupTab';
@@ -14,13 +15,14 @@ import { isTiffSrc } from '../../image-import';
 import { ShapePanel } from './ShapePanel';
 import { SvgLayerPanel } from './SvgLayerPanel';
 
-export type InspectorTab = 'design' | 'animate' | 'layers' | 'setup';
+export type InspectorTab = 'design' | 'animate' | 'layers' | 'setup' | 'ai';
 
 const TABS: { id: InspectorTab; label: string }[] = [
   { id: 'design', label: 'Design' },
   { id: 'animate', label: 'Animate' },
   { id: 'layers', label: 'Layers' },
   { id: 'setup', label: 'Setup' },
+  { id: 'ai', label: '✨ AI' },
 ];
 
 const TAB_KEY = 'slidesmith.inspectorTab';
@@ -219,6 +221,13 @@ export function Inspector(props: Props) {
             svg={selectedSvg}
             layer={layer}
             onLayer={setLayer}
+          />
+        )}
+        {tab === 'ai' && (
+          <AiTab
+            selected={first}
+            slideLabel={`Slide ${snap.currentPath.map((n) => n + 1).join('.')}`}
+            readOnly={snap.readOnly}
           />
         )}
         {tab === 'setup' && (

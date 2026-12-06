@@ -1142,3 +1142,182 @@ button.link.small {
 .scale-form input {
   width: 5.5em;
 }
+
+/* ---- AI (Phase 6) ---- */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.ai-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ai-status-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ai-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #1f9d55;
+}
+.ai-instruction {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.ai-focus {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 2px 4px 2px 8px;
+  border-radius: 12px;
+  background: var(--info-bg);
+}
+.ai-focus span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-running,
+.ai-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.ai-error {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--error-bg);
+  color: var(--error);
+}
+.ai-error span {
+  flex: 1;
+}
+.ai-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: ai-spin 0.8s linear infinite;
+}
+@keyframes ai-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.ai-recent {
+  margin: 0;
+  padding-left: 16px;
+}
+.ai-recent .link {
+  text-align: left;
+}
+.ai-setup ol {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+.ai-anim {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.suggestion-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--info-bg);
+  border-bottom: 1px solid var(--border);
+}
+.suggestion-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.suggestion-refine {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.suggestion-detail p {
+  margin: 0;
+}
+.suggestion-steps {
+  margin: 2px 0 0;
+  padding-left: 20px;
+  max-height: 7.5em;
+  overflow: auto;
+}
+.ai-notes-menu {
+  position: relative;
+}
+.menu-popover {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 15%);
+}
+.menu-popover > button {
+  text-align: left;
+  border: 0;
+  background: none;
+  padding: 5px 8px;
+}
+.menu-popover > button:hover:not(:disabled) {
+  background: var(--info-bg);
+}
+.ai-custom {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+}
+.notes-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 10px 6px;
+  padding: 6px 8px;
+  border: 1px dashed var(--accent);
+  border-radius: 6px;
+  background: var(--info-bg);
+  font-size: 13px;
+}
+.notes-proposal-text {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.notes-proposal {
+  flex: 1;
+  min-height: 0;
+}
+/* While a proposal is shown it takes the editor's place (the pane is short). */
+.notes-pane.has-proposal .notes-body {
+  display: none;
+}
+.notes-proposal-text p {
+  margin: 0 0 0.4em;
+}
