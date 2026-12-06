@@ -4,9 +4,9 @@ A local, browser-based editor for [reveal.js](https://revealjs.com) presentation
 and edits the deck in whichever folder you point it at. Decks stay plain reveal.js HTML that opens
 without slidesmith.
 
-> Status: Phase 4 of 8. Text editing, free positioning, images, slide management, templates,
-> themes, custom CSS, fragments, auto-animate, code, math and speaker notes work. See `CLAUDE.md`
-> for the spec and roadmap.
+> Status: Phase 7 of 8. Text editing, free positioning, images, slide management, templates,
+> themes, custom CSS, fragments, auto-animate, code, math, speaker notes, SVG animation, shapes,
+> AI assistance and export work. See `CLAUDE.md` for the spec and roadmap.
 
 ## Requirements
 
@@ -253,6 +253,24 @@ names, sizes and paths), the slide titles of the deck, the theme and the slide s
 are not sent with slide edits. Claude's answer is checked before it is shown: one `<section>`, no
 scripts, event handlers or external URLs; figures can be moved, resized or removed but never
 changed.
+
+### Export
+
+The deck folder itself already opens offline (`index.html` loads reveal.js from its own `lib/`).
+To pass a deck on, use **Export ▾** in the toolbar. Both exports are downloads, the deck is not
+changed:
+
+- **Offline folder (.zip)**: one folder with `index.html`, the `lib/` files, theme CSS and assets
+  the deck uses. Unused assets and the originals of converted TIFF/PDF files are left out. Decks
+  that load reveal.js from a CDN get the bundled copy. Unzip anywhere and open `index.html`.
+- **Single HTML file**: styles, scripts, fonts, pictures and media inlined, so it can be mailed
+  or put on a USB stick. Math is pre-rendered; code highlighting, speaker notes (S) and SVG
+  animations work as in the deck. Above 25 MB the dialog warns (videos make files big).
+
+The dialog lists anything that can't come along: links to the internet (kept, they need a
+connection), pictures outside the deck folder, missing files, and in the single file iframes,
+external Markdown and background videos. Files that your own scripts load at runtime can't be
+detected; add them to the folder by hand.
 
 ## Development
 

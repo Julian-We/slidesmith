@@ -113,6 +113,9 @@ export {
 } from './auto-animate';
 export {
   enablePlugins,
+  removePlugins,
+  mathPluginKind,
+  katexConfig,
   pluginStatus,
   manualPluginInstructions,
   DECK_PLUGINS,
@@ -122,6 +125,7 @@ export {
   type DeckPluginId,
   type PluginStatus,
   type EnablePluginsResult,
+  type RemovePluginsResult,
 } from './reveal-init';
 export {
   findThemeLink,
@@ -191,3 +195,5 @@ export * from './scale';
 export * from './path-data';
 export * from './ai-slide';
 export * from './ai-anim';
+export * from './export';
+export * from './zip';

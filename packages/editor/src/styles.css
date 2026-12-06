@@ -1321,3 +1321,55 @@ button.link.small {
 .notes-proposal-text p {
   margin: 0 0 0.4em;
 }
+
+/* ---- Phase 7: export ---- */
+.menu.export-menu {
+  left: auto;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 300px;
+}
+.export-menu button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  border: none;
+  background: none;
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+.export-menu button:hover {
+  background: var(--hover, rgba(0, 0, 0, 0.06));
+}
+.export-dialog {
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.export-dialog p {
+  margin: 0;
+}
+.export-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.export-name input {
+  flex: 1;
+}
+.export-warnings {
+  font-size: 13px;
+  max-height: 260px;
+  overflow: auto;
+}
+.export-warnings > ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.export-warnings code {
+  word-break: break-all;
+}

@@ -3,6 +3,8 @@ import { REVEAL_THEMES } from '@slidesmith/deck-core';
 import type { SaveState, SessionSnapshot } from '../session/DeckSession';
 import { ShapeMenu, type ShapeTool } from './ShapeMenu';
 import { IMAGE_ACCEPT } from '../image-import';
+import { ExportMenu } from './ExportDialog';
+import type { ExportKind } from '../export/run-export';
 
 const SAVE_LABELS: Record<SaveState, string> = {
   saved: 'Saved',
@@ -31,6 +33,7 @@ interface Props {
   onShape: (tool: ShapeTool) => void;
   onCancelShape: () => void;
   onPresent: () => void;
+  onExport: (kind: ExportKind) => void;
 }
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -155,6 +158,7 @@ export function Toolbar(props: Props) {
       >
         Inspector
       </button>
+      <ExportMenu onExport={props.onExport} />
       <button
         type="button"
         className="primary"

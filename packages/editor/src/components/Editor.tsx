@@ -6,6 +6,7 @@ import {
   lineIndent,
   outerHtmlOf,
   readMathBlock,
+  serializeDeck,
   slidePath,
   slideTitle,
   type PluginStatus,
@@ -30,6 +31,8 @@ import type { ShapeTool } from './ShapeMenu';
 import { Toolbar, type Panel } from './Toolbar';
 import { IMAGE_ACCEPT, isImportableImage } from '../image-import';
 import { PdfPageDialog } from './PdfPageDialog';
+import { ExportDialog } from './ExportDialog';
+import { exportBaseName, type ExportKind } from '../export/run-export';
 
 const HtmlEditor = lazy(() => import('./HtmlEditor'));
 const CssEditor = lazy(() => import('./CssEditor'));
@@ -107,6 +110,7 @@ export function Editor({ session, snap: realSnap }: Props) {
   /** `withPlugin('svgAnim', …)` for the stable animation actions below. */
   const withSvgAnimRef = useRef<(then: () => void) => void>((then) => then());
 
+  const [exporting, setExporting] = useState<{ kind: ExportKind; html: string } | null>(null);
   const [pdfAsk, setPdfAsk] = useState<{
     name: string;
     pages: number;
@@ -374,6 +378,10 @@ export function Editor({ session, snap: realSnap }: Props) {
           onCancelShape={() => controllerRef.current?.cancelShapeTool()}
           onImages={(files) => addImages(files)}
           onPresent={() => void present()}
+          onExport={(kind) => {
+            controllerRef.current?.stopEditing();
+            if (session.doc) setExporting({ kind, html: serializeDeck(session.doc) });
+          }}
         />
         <Banners
           session={session}
@@ -556,6 +564,14 @@ export function Editor({ session, snap: realSnap }: Props) {
             })()}
             onClose={() => setSaveTemplate(null)}
             onSaved={() => setSaveTemplate(null)}
+          />
+        )}
+        {exporting && (
+          <ExportDialog
+            kind={exporting.kind}
+            html={exporting.html}
+            defaultName={exportBaseName(snap.deckStatus?.hostPath)}
+            onClose={() => setExporting(null)}
           />
         )}
         {pdfAsk && (

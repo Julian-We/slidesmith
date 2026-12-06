@@ -51,6 +51,8 @@ export type EnablePluginsResult =
 export interface Edit {
   at: number;
   text: string;
+  /** End of the replaced range (default: `at`, a pure insertion). */
+  end?: number;
 }
 
 export interface AnyNode extends Node {
@@ -279,7 +281,7 @@ export function appendItems(
 export function applyEdits(source: string, edits: Edit[]): string {
   let out = source;
   for (const e of [...edits].sort((a, b) => b.at - a.at)) {
-    out = out.slice(0, e.at) + e.text + out.slice(e.at);
+    out = out.slice(0, e.at) + e.text + out.slice(e.end ?? e.at);
   }
   return out;
 }
@@ -421,4 +423,131 @@ export function enablePlugins(
   if (edits.length) init.script.textContent = applyEdits(source, edits);
   tagEdits.forEach((f) => f());
   return { ok: true, changed: true };
+}
+
+/** The math plugin the deck lists: KaTeX, another one (MathJax), or none. */
+export function mathPluginKind(doc: Document): 'katex' | 'other' | null {
+  const found = findInitCall(doc);
+  if (!found.ok) return null;
+  const present = pluginsIn(found.init);
+  if (!present.ids.has('math') || !scriptPlugins(doc).has('math')) return null;
+  return present.mathJax ? 'other' : 'katex';
+}
+
+/** A JSON-like literal (objects, arrays, strings, numbers, booleans, null), else undefined. */
+function literalJson(node: AnyNode): unknown {
+  switch (node.type) {
+    case 'Literal':
+      return node.value instanceof RegExp ? undefined : node.value;
+    case 'TemplateLiteral': {
+      const quasis = node.quasis as AnyNode[];
+      return (node.expressions as unknown[]).length === 0
+        ? (quasis[0]!.value as { cooked: string }).cooked
+        : undefined;
+    }
+    case 'UnaryExpression': {
+      const v = literalJson(node.argument as AnyNode);
+      return node.operator === '-' && typeof v === 'number' ? -v : undefined;
+    }
+    case 'ArrayExpression': {
+      const out: unknown[] = [];
+      for (const el of node.elements as (AnyNode | null)[]) {
+        const v = el ? literalJson(el) : undefined;
+        if (v === undefined) return undefined;
+        out.push(v);
+      }
+      return out;
+    }
+    case 'ObjectExpression': {
+      const out: Record<string, unknown> = {};
+      for (const p of node.properties as AnyNode[]) {
+        const name = propertyName(p);
+        const v = name === null ? undefined : literalJson(p.value as AnyNode);
+        if (name === null || v === undefined) return undefined;
+        out[name] = v;
+      }
+      return out;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The deck's `katex` option when it is a plain literal ({} when absent), or null when it is
+ * computed (can't be read without running the script).
+ */
+export function katexConfig(doc: Document): Record<string, unknown> | null {
+  const found = findInitCall(doc);
+  if (!found.ok) return null;
+  const prop = found.init.config ? findProperty(found.init.config, 'katex') : null;
+  if (!prop) return {};
+  const value = literalJson(prop.value as AnyNode);
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+export type RemovePluginsResult = { ok: true; changed: boolean } | { ok: false; reason: string };
+
+/**
+ * Remove plugins from a deck: their `plugins` entries (as text edits, the rest of the script stays
+ * byte for byte) and their `<script>` tags. Used on export copies (single-file export with
+ * pre-rendered math).
+ */
+export function removePlugins(doc: Document, ids: readonly DeckPluginId[]): RemovePluginsResult {
+  const found = findInitCall(doc);
+  if (!found.ok) return { ok: false, reason: found.reason };
+  const { init } = found;
+  const present = pluginsIn(init);
+  if (present.bad) return { ok: false, reason: 'The plugins option is not a plain [ … ] list.' };
+  const source = init.source;
+  const edits: Edit[] = [];
+  const elements = present.array
+    ? (present.array.elements as (AnyNode | null)[]).filter((e): e is AnyNode => !!e)
+    : [];
+  const matches = (el: AnyNode) => {
+    const text = expressionText(source, el);
+    return ids.some((id) =>
+      id === 'math'
+        ? /^RevealMath(\.|$)/.test(text)
+        : text === DECK_PLUGINS.find((p) => p.id === id)!.global,
+    );
+  };
+  const keep = elements.filter((el) => !matches(el));
+  if (keep.length !== elements.length) {
+    // Rewrite the list's contents between the first and last element, keeping the brackets and
+    // whatever whitespace/trailing comma surrounds them.
+    const first = elements[0]!;
+    const last = elements[elements.length - 1]!;
+    const sep = elements.length > 1 ? source.slice(elements[0]!.end, elements[1]!.start) : ', ';
+    let text = keep.map((el) => source.slice(el.start, el.end)).join(sep);
+    let end = last.end;
+    if (keep.length === 0) {
+      // Drop a trailing comma too: `[RevealMath.KaTeX,]` → `[]`.
+      const m = /^\s*,/.exec(source.slice(last.end, present.array!.end - 1));
+      if (m) end = last.end + m[0].length;
+      text = '';
+    }
+    edits.push({ at: first.start, end, text });
+  }
+  let changed = edits.length > 0;
+  if (edits.length) init.script.textContent = applyEdits(source, edits);
+  for (const el of Array.from(doc.querySelectorAll('script[src]'))) {
+    const src = el.getAttribute('src') ?? '';
+    const m = PLUGIN_SCRIPT.exec(src);
+    const id: string | null = SVG_ANIM_SRC.test(src)
+      ? 'svgAnim'
+      : m && (!m[1] || m[1] === m[2])
+        ? m[2]!
+        : null;
+    if (!id || !(ids as readonly string[]).includes(id)) continue;
+    const prev = el.previousSibling;
+    if (prev && prev.nodeType === 3 && /\n[ \t]*$/.test(prev.textContent ?? '')) {
+      prev.textContent = (prev.textContent ?? '').replace(/\n[ \t]*$/, '');
+    }
+    el.remove();
+    changed = true;
+  }
+  return { ok: true, changed };
 }
