@@ -54,6 +54,21 @@ else
   bad "checksum did not change for a source edit/rename"
 fi
 
+version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$repo/package.json" | head -n 1)"
+if [ "$("$repo/bin/slidesmith" --version)" = "slidesmith $version" ]; then
+  ok "--version prints slidesmith $version"
+else
+  bad "--version: $("$repo/bin/slidesmith" --version)"
+fi
+
+# A fake token (never used: the test makes no AI request) to check that it is never logged.
+fake_token="sk-ant-oat01-launcher-test-not-a-real-token"
+mkdir -p "$config/slidesmith"
+(
+  umask 077
+  printf '%s\n' "$fake_token" >"$config/slidesmith/token"
+)
+
 XDG_CONFIG_HOME="$config" "$repo/bin/slidesmith" --yes --no-open "$deck" >"$log" 2>&1 &
 launcher_pid=$!
 
@@ -71,7 +86,6 @@ if [ -z "$url" ]; then
 fi
 ok "launcher started at $url"
 
-version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$repo/package.json" | head -n 1)"
 label="$(docker image inspect --format '{{ index .Config.Labels "org.slidesmith.source-hash" }}' "slidesmith:$version")"
 if [ "$label" = "$("$repo/scripts/source-hash.sh")" ]; then
   ok "image is labelled with the current source checksum (next start won't rebuild)"
@@ -101,10 +115,10 @@ esac
 
 if curl -fsS -o /dev/null "${url}"; then ok "editor page served"; else bad "editor page not served"; fi
 
-# No token in this test's config folder: AI is reported unavailable (no call is ever made).
+# The token file reaches the container (no AI call is ever made by this test).
 ai_status=$(curl -fsS "${url}api/ai/status" || true)
 case "$ai_status" in
-  *'"available":false'*) ok "AI status: unavailable without a token" ;;
+  *'"available":true'*) ok "AI status: available with the token file" ;;
   *) bad "AI status: $ai_status" ;;
 esac
 
@@ -191,6 +205,25 @@ if docker exec "$name" sh -c 'touch /app/x' 2>/dev/null; then
   bad "container root filesystem is writable"
 else
   ok "container root filesystem is read-only"
+fi
+
+# The terminal shows readable lines (saves, uploads), no JSON request logs, and never the token.
+sleep 1 # docker logs --follow may lag behind
+if grep -q 'saved index.html' "$log" && grep -q 'added assets/figure.pdf' "$log"; then
+  ok "terminal log has readable save/upload lines"
+else
+  bad "terminal log lacks save/upload lines: $(tail -n 5 "$log")"
+fi
+if grep -qE '"reqId"|incoming request|request completed' "$log"; then
+  bad "terminal log has per-request lines"
+else
+  ok "no per-request lines in the terminal log"
+fi
+if grep -qF "$fake_token" "$log" || docker logs "$name" 2>&1 | grep -qF "$fake_token" ||
+  docker inspect --format '{{ .Args }} {{ .Path }}' "$name" | grep -qF "$fake_token"; then
+  bad "the token appears in the logs or the container command line"
+else
+  ok "the token is not in the logs or the container command line"
 fi
 
 # Ctrl+C equivalent: SIGINT to the launcher's process group.

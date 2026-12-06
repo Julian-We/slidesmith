@@ -169,6 +169,16 @@ const READY_MESSAGE = 'slidesmith-preview-ready';
  * that never finishes (e.g. a file iCloud offloaded, read through Docker) would block it forever.
  */
 const shim = (token: number) => `(function () {
+  // Plugins reject with the script's error event when a file can't load (server stopped, preview
+  // replaced mid-load). The preview has its own error state, so this is only a console warning.
+  window.addEventListener('unhandledrejection', function (e) {
+    var r = e.reason;
+    if (r instanceof Event && r.type === 'error') {
+      e.preventDefault();
+      var t = r.target;
+      console.warn('slidesmith preview: a deck file did not load', t && (t.src || t.href));
+    }
+  });
   var R = window.Reveal;
   if (!R || typeof R.initialize !== 'function') return;
   var init = R.initialize.bind(R);
@@ -375,10 +385,10 @@ export class PreviewController implements PreviewHost {
     }
   }
 
-  /** No editing on the canvas: read-only deck or an AI suggestion is shown. */
+  /** No editing on the canvas: read-only deck, an AI suggestion is shown, or the server is gone. */
   private blocked(): boolean {
     const snap = this.session.getSnapshot();
-    return snap.readOnly || snap.locked;
+    return snap.readOnly || snap.locked || snap.connection === 'lost';
   }
 
   // ---- AI suggestions ----

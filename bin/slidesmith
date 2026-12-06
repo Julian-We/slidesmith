@@ -19,12 +19,17 @@ Options:
       --no-open   do not open the browser (just print the URL)
       --rebuild   rebuild the Docker image even if it is up to date
               (it is rebuilt automatically when the slidesmith sources change)
+      --version   print the slidesmith version
   -h, --help      show this help
 
 Config: ${XDG_CONFIG_HOME:-~/.config}/slidesmith/
   token           Claude subscription token from `claude setup-token` (chmod 600), optional
   templates/      user slide templates (the editor can save slides here)
+
+Environment: SLIDESMITH_LOG=debug logs every request in this terminal.
 EOF
+  echo
+  echo "Documentation and troubleshooting: $SLIDESMITH_HOME/README.md"
 }
 
 die() {
@@ -60,6 +65,10 @@ while [ $# -gt 0 ]; do
     -y | --yes) ASSUME_YES=1 ;;
     --no-open) OPEN_BROWSER=0 ;;
     --rebuild) REBUILD=1 ;;
+    --version)
+      echo "slidesmith $VERSION"
+      exit 0
+      ;;
     -h | --help)
       usage
       exit 0
@@ -100,7 +109,15 @@ DECK_DIR="$(cd "$FOLDER" && pwd -P)"
 # ---- docker + image ----
 command -v docker >/dev/null 2>&1 || die "docker is not installed"
 command -v curl >/dev/null 2>&1 || die "curl is not installed"
-docker info >/dev/null 2>&1 || die "Docker is not running (start Docker Desktop or the docker service)"
+if ! docker_err="$(docker info 2>&1 >/dev/null)"; then
+  case "$docker_err" in
+    *"permission denied"*)
+      die "no permission to use Docker. On Linux, add yourself to the docker group
+  (sudo usermod -aG docker \"\$USER\", then log out and in again) or use rootless Docker."
+      ;;
+    *) die "Docker is not running (start Docker Desktop, or the docker service on Linux)" ;;
+  esac
+fi
 
 # Rebuild when the image is missing or was built from other sources (e.g. after `git pull`).
 SOURCE_HASH="$("$SLIDESMITH_HOME/scripts/source-hash.sh" "$SLIDESMITH_HOME")" ||
@@ -115,10 +132,14 @@ elif [ "$(docker image inspect --format '{{ index .Config.Labels "org.slidesmith
 fi
 if [ -n "$reason" ]; then
   info "building image $IMAGE ($reason; this takes a few minutes)…"
-  docker build \
+  if ! docker build \
     --build-arg "SLIDESMITH_VERSION=$VERSION" \
     --build-arg "SLIDESMITH_SOURCE_HASH=$SOURCE_HASH" \
-    -t "$IMAGE" "$SLIDESMITH_HOME" >&2
+    -t "$IMAGE" "$SLIDESMITH_HOME" >&2; then
+    die "building the Docker image failed (see the output above). Common causes: no internet
+  connection (the build downloads packages), or not enough disk space for Docker
+  (docker system df). Run slidesmith again to retry, or with --rebuild to start from scratch."
+  fi
 fi
 
 # ---- config + token ----
@@ -151,18 +172,28 @@ if [ -n "$(docker ps -q --filter "name=^${NAME}$")" ]; then
   die "this folder is already open at http://127.0.0.1:$port/"
 fi
 
+# SELinux (Fedora, RHEL…) blocks containers from bind mounts unless they are relabelled; `:z`
+# relabels just these two folders.
+MOUNT_OPTS=""
+if [ "$(uname -s)" = "Linux" ] && command -v getenforce >/dev/null 2>&1 &&
+  [ "$(getenforce 2>/dev/null)" = "Enforcing" ]; then
+  MOUNT_OPTS=":z"
+fi
+
 run_args=(
   run --rm --detach
   --name "$NAME"
   --publish "127.0.0.1::$CONTAINER_PORT" # free port chosen by Docker, localhost only
-  --volume "$DECK_DIR:/deck"
-  --volume "$CONFIG_DIR/templates:/config/templates" # user templates ("Save as template")
+  --volume "$DECK_DIR:/deck$MOUNT_OPTS"
+  --volume "$CONFIG_DIR/templates:/config/templates$MOUNT_OPTS" # user templates ("Save as template")
   --read-only
   --tmpfs "/tmp:rw,mode=1777"
   --cap-drop ALL
   --security-opt no-new-privileges
   --env "SLIDESMITH_HOST_DECK_PATH=$DECK_DIR"
+  --env "SLIDESMITH_HOST_TEMPLATES_PATH=$CONFIG_DIR/templates"
 )
+if [ -n "${SLIDESMITH_LOG:-}" ]; then run_args+=(--env SLIDESMITH_LOG); fi
 # Passed by name only, so the token never appears in the process list.
 if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then run_args+=(--env CLAUDE_CODE_OAUTH_TOKEN); fi
 # On Linux, write files as the host user. Docker Desktop on macOS maps ownership itself.
@@ -179,7 +210,16 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-docker "${run_args[@]}" "$IMAGE" >/dev/null
+if ! run_err="$(docker "${run_args[@]}" "$IMAGE" 2>&1 >/dev/null)"; then
+  echo "$run_err" >&2
+  case "$run_err" in
+    *"mounts denied"* | *"not shared"* | *"file sharing"*)
+      die "Docker cannot access $DECK_DIR. In Docker Desktop, add the folder
+  under Settings → Resources → File sharing."
+      ;;
+    *) die "the container could not be started (see the message above)" ;;
+  esac
+fi
 
 port="$(docker port "$NAME" "$CONTAINER_PORT/tcp" | head -n 1 | sed 's/.*://')"
 [ -n "$port" ] || die "could not determine the published port"
@@ -196,7 +236,10 @@ for _ in $(seq 1 60); do
   fi
   sleep 0.5
 done
-[ "$ready" -eq 1 ] || die "the server did not become ready; see: docker logs $NAME"
+if [ "$ready" -ne 1 ]; then
+  docker logs --tail 20 "$NAME" >&2 2>&1 || true
+  die "the server did not become ready within 30 s (its last log lines are above)"
+fi
 
 info "running at $URL (deck: $DECK_DIR). Press Ctrl+C to stop."
 if [ "$OPEN_BROWSER" -eq 1 ]; then

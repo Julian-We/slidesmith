@@ -33,6 +33,31 @@ export class ApiError extends Error {
   ) {
     super(body.message ?? body.error ?? `HTTP ${status}`);
   }
+
+  /** The server's error code (`conflict`, `no-permission`, `disk-full`, …). */
+  get code(): string | undefined {
+    return this.body.error;
+  }
+}
+
+/**
+ * The request never reached the server (it was stopped, e.g. Ctrl+C in the launcher's terminal).
+ * A `TypeError` like the one `fetch` throws, so existing checks keep working.
+ */
+export class NetworkError extends TypeError {
+  constructor() {
+    super('Cannot reach the slidesmith server (it may have been stopped).');
+  }
+}
+
+/** `fetch`, with network failures reported as `NetworkError` (aborts stay `AbortError`s). */
+async function send(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    if (err instanceof TypeError) throw new NetworkError();
+    throw err;
+  }
 }
 
 export interface AiStatus {
@@ -49,7 +74,7 @@ export interface AiErrorBody {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await send(url, {
     ...init,
     headers: init?.body ? { 'content-type': 'application/json' } : undefined,
   });
@@ -112,7 +137,7 @@ export const api = {
       signal,
     }),
   uploadAsset: async (file: Blob, name: string) => {
-    const res = await fetch('/api/assets', {
+    const res = await send('/api/assets', {
       method: 'POST',
       headers: {
         'content-type': 'application/octet-stream',

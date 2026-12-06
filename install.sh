@@ -26,5 +26,11 @@ Optional, for AI features: create a Claude subscription token and store it:
 EOF
 fi
 
+if ! command -v docker >/dev/null 2>&1; then
+  echo
+  echo "Note: Docker is not installed. slidesmith needs Docker Desktop (macOS) or Docker Engine (Linux)."
+fi
+
 echo
 echo "The Docker image is built automatically on the first run. Try: slidesmith ~/my-deck"
+echo "Help: slidesmith --help, and $repo/README.md (Troubleshooting)"

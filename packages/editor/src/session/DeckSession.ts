@@ -118,7 +118,7 @@ import {
   type RevealAssetStatus,
   type ZOrderOp,
 } from '@slidesmith/deck-core';
-import { ApiError, type Api, type DeckStatus, type Health } from '../api';
+import { ApiError, NetworkError, type Api, type DeckStatus, type Health } from '../api';
 import { mergeHint } from './merge-hint';
 import { isPdfFile, isTiffFile, isTiffSrc, pngName, tiffToPng } from '../image-import';
 
@@ -159,6 +159,13 @@ export interface SessionSnapshot {
   readOnly: boolean;
   /** True while an AI suggestion is shown on the canvas: no edits until it is accepted/rejected. */
   locked: boolean;
+  /**
+   * `lost`: the server stopped answering (Ctrl+C in the launcher's terminal). Editing is locked;
+   * the tab checks every few seconds whether it is back.
+   */
+  connection: 'ok' | 'lost';
+  /** Set while lost if another deck now answers at this address (never saved to then). */
+  otherDeckAtAddress: string | null;
   revealStatus: RevealAssetStatus;
   /** The built-in reveal.js theme, or null (none, or not one of the bundled themes). */
   theme: string | null;
@@ -186,6 +193,10 @@ export type SessionChange =
   | { kind: 'navigate'; path: number[] };
 
 export const SAVE_DELAY_MS = 800;
+/** Automatic retries of a failed save: after 2, 5 and 10 s, then every 30 s. */
+export const SAVE_RETRY_MS = [2000, 5000, 10_000, 30_000];
+/** How often the tab checks that the server is still running (lost: whether it is back). */
+export const HEARTBEAT_MS = { ok: 5000, lost: 3000 };
 /** Images are inserted at most this share of the canvas. */
 const IMAGE_MAX_SHARE = 0.6;
 
@@ -218,6 +229,8 @@ export class DeckSession {
     canRedo: false,
     readOnly: false,
     locked: false,
+    connection: 'ok',
+    otherDeckAtAddress: null,
     revealStatus: 'none',
     theme: null,
     hasCustomCssLink: false,
@@ -230,6 +243,11 @@ export class DeckSession {
   private dirty = false;
   private saving: Promise<void> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retries = 0;
+  private heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Called right before editing is locked because the server is gone (commit text edits). */
+  private beforeConnectionLock: (() => void) | null = null;
 
   constructor(private readonly api: Api) {}
 
@@ -346,9 +364,71 @@ export class DeckSession {
     this.open(source.html, source.version);
   }
 
-  /** Edits are refused when the deck is read-only or an AI suggestion is shown. */
+  /** Edits are refused when the deck is read-only, an AI suggestion is shown or the server is gone. */
   private blocked(): boolean {
-    return this.snapshot.readOnly || this.snapshot.locked;
+    return this.snapshot.readOnly || this.snapshot.locked || this.snapshot.connection === 'lost';
+  }
+
+  // ---- connection ----
+  /** Check regularly that the server still runs (and while it is gone, whether it is back). */
+  watchConnection(): () => void {
+    const tick = async () => {
+      this.heartbeatTimer = null;
+      await this.checkConnection();
+      this.heartbeatTimer = setTimeout(() => void tick(), HEARTBEAT_MS[this.snapshot.connection]);
+    };
+    this.heartbeatTimer = setTimeout(() => void tick(), HEARTBEAT_MS.ok);
+    return () => {
+      if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    };
+  }
+
+  setBeforeConnectionLock(fn: (() => void) | null) {
+    this.beforeConnectionLock = fn;
+  }
+
+  /** One connection check (exposed for tests). */
+  async checkConnection(): Promise<void> {
+    if (this.snapshot.screen !== 'ready') return;
+    const lost = this.snapshot.connection === 'lost';
+    if (!lost && typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    try {
+      await this.api.health();
+      if (!lost) return;
+      // Something answers again at this address: only reconnect to the same deck folder.
+      const status = await this.api.deck();
+      if (status.hostPath !== this.snapshot.deckStatus?.hostPath) {
+        this.update({ otherDeckAtAddress: status.hostPath });
+        return;
+      }
+      this.update({ connection: 'ok', otherDeckAtAddress: null, deckStatus: status });
+      if (this.dirty) void this.saveNow();
+      else void this.checkExternalChange();
+    } catch (err) {
+      if (err instanceof NetworkError) this.connectionLost();
+    }
+  }
+
+  private connectionLost() {
+    if (this.snapshot.connection === 'lost') return;
+    try {
+      this.beforeConnectionLock?.();
+    } catch {
+      // the lock must happen anyway
+    }
+    for (const t of [this.saveTimer, this.retryTimer]) if (t) clearTimeout(t);
+    this.saveTimer = this.retryTimer = null;
+    this.update({
+      connection: 'lost',
+      saveState: this.snapshot.saveState === 'error' ? 'dirty' : this.snapshot.saveState,
+      saveError: null,
+    });
+  }
+
+  /** The deck as it is in this tab (to download unsaved changes when saving is impossible). */
+  currentHtml(): string | null {
+    return this.doc ? serializeDeck(this.doc) : null;
   }
 
   /** Lock/unlock editing while an AI suggestion is shown on the canvas. */
@@ -1423,13 +1503,13 @@ export class DeckSession {
   }
 
   undo(): void {
-    if (this.snapshot.locked) return;
+    if (this.snapshot.locked || this.snapshot.connection === 'lost') return;
     const entry = this.history.undo();
     if (entry) this.applyEntry(entry, 'before');
   }
 
   redo(): void {
-    if (this.snapshot.locked) return;
+    if (this.snapshot.locked || this.snapshot.connection === 'lost') return;
     const entry = this.history.redo();
     if (entry) this.applyEntry(entry, 'after');
   }
@@ -1474,10 +1554,11 @@ export class DeckSession {
 
   /** Save now (also used by Cmd+S, "Present" and before leaving). */
   async saveNow(force = false): Promise<void> {
-    if (this.saveTimer) clearTimeout(this.saveTimer);
-    this.saveTimer = null;
+    for (const t of [this.saveTimer, this.retryTimer]) if (t) clearTimeout(t);
+    this.saveTimer = this.retryTimer = null;
     if (this.saving) await this.saving;
     if (!this.doc || (!this.dirty && !force)) return;
+    if (this.snapshot.connection === 'lost') return;
     if (this.snapshot.saveState === 'conflict' && !force) return;
     this.saving = this.doSave(force);
     try {
@@ -1497,16 +1578,28 @@ export class DeckSession {
     try {
       const { version } = await this.api.save(html, this.version, force);
       this.version = version;
+      this.retries = 0;
       this.update({ saveState: this.dirty ? 'dirty' : 'saved', externalChange: false });
     } catch (err) {
       this.dirty = true;
-      if (err instanceof ApiError && err.status === 409) {
+      if (err instanceof NetworkError) {
+        this.update({ saveState: 'dirty', saveError: null });
+        this.connectionLost();
+      } else if (err instanceof ApiError && err.status === 409) {
         this.update({ saveState: 'conflict', saveError: null, externalChange: false });
       } else {
         this.update({
           saveState: 'error',
           saveError: err instanceof Error ? err.message : String(err),
         });
+        // Try again by itself (disk full, permissions fixed, iCloud file downloaded…).
+        const delay = SAVE_RETRY_MS[Math.min(this.retries, SAVE_RETRY_MS.length - 1)]!;
+        this.retries++;
+        if (this.retryTimer) clearTimeout(this.retryTimer);
+        this.retryTimer = setTimeout(() => {
+          this.retryTimer = null;
+          if (this.snapshot.saveState === 'error') void this.saveNow();
+        }, delay);
       }
     }
   }
@@ -1519,8 +1612,8 @@ export class DeckSession {
       const { version } = await this.api.version();
       if (busy()) return;
       if (version !== this.version) this.update({ saveState: 'conflict', externalChange: true });
-    } catch {
-      // offline or server gone: the next save reports it
+    } catch (err) {
+      if (err instanceof NetworkError) this.connectionLost();
     }
   }
 

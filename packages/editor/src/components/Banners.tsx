@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { PreviewState } from '../preview/PreviewController';
 import type { DeckSession, SessionSnapshot } from '../session/DeckSession';
+import { downloadBlob } from '../export/run-export';
 
 function keepKey(hostPath: string) {
   return `slidesmith:keep-external-reveal:${hostPath}`;
@@ -46,8 +47,31 @@ export function Banners({ session, snap, preview, uploadError, onDismissUploadEr
     }
   };
 
+  const downloadUnsaved = () => {
+    const html = session.currentHtml();
+    if (html) downloadBlob(new Blob([html], { type: 'text/html' }), 'index.html');
+  };
+
   return (
     <div className="banners">
+      {snap.connection === 'lost' && (
+        <div className="banner error" role="alert" data-testid="connection-banner">
+          <span>
+            <strong>slidesmith has stopped</strong> (its terminal was closed or Ctrl+C was pressed),
+            so nothing can be saved and editing is paused.{' '}
+            {snap.hasUnsavedChanges && <strong>Your latest changes are not saved. </strong>}
+            {snap.otherDeckAtAddress
+              ? `Another deck (${snap.otherDeckAtAddress}) is now open at this address, so this tab won't save there. `
+              : 'Run slidesmith again for this folder: it opens in a new tab. '}
+            This tab reconnects if slidesmith comes back at the same address.
+          </span>
+          {snap.hasUnsavedChanges && (
+            <button type="button" onClick={downloadUnsaved}>
+              Download unsaved index.html
+            </button>
+          )}
+        </div>
+      )}
       {snap.readOnly && (
         <div className="banner warn" role="status">
           The deck folder is read-only. You can look at the deck, but editing is disabled.

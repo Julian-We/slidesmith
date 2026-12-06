@@ -4,17 +4,20 @@ A local, browser-based editor for [reveal.js](https://revealjs.com) presentation
 and edits the deck in whichever folder you point it at. Decks stay plain reveal.js HTML that opens
 without slidesmith.
 
-> Status: Phase 7 of 8. Text editing, free positioning, images, slide management, templates,
-> themes, custom CSS, fragments, auto-animate, code, math, speaker notes, SVG animation, shapes,
-> AI assistance and export work. See `CLAUDE.md` for the spec and roadmap.
+Features: slides you drag, resize and rotate freely; text, images (also TIFF and PDF), code with
+highlighting, KaTeX math and speaker notes; templates and themes; fragments and auto-animate;
+SVG figures whose named groups animate step by step, along paths and across slides; shapes,
+arrows, callouts and scale bars; optional AI help through your Claude subscription; export as an
+offline folder or a single HTML file. See `CLAUDE.md` for the spec and roadmap.
 
 ## Requirements
 
-- macOS or Linux, with Docker running (Docker Desktop on macOS)
-- `curl`, `bash`
+- macOS or Linux with Docker: tested with Docker Desktop on macOS and Docker Engine on Linux
+- `bash`, `curl`, `git`
+- A current Chrome/Edge, Firefox or Safari (tested with Playwright's Chromium, Firefox and WebKit)
 - For development: Node 24+
 
-## Install and run
+## Quick start
 
 ```sh
 git clone <this repo> slidesmith && cd slidesmith
@@ -22,8 +25,48 @@ git clone <this repo> slidesmith && cd slidesmith
 slidesmith ~/talks/my-deck   # first run builds the Docker image (a few minutes)
 ```
 
+1. The browser opens slidesmith for the folder. It's empty, so type a title and click **Create
+   deck**: `index.html`, `lib/`, `assets/` and `theme/custom.css` appear in the folder.
+2. Double-click text on the slide to edit it; drag things to move them, the handles resize and
+   rotate. Everything is saved to `index.html` as you go (the toolbar says "Saved").
+3. Add slides with **+ Slide** (pick a template), pictures with **Image** (or drop them on the
+   slide), and **Shape ▾**, **Code** or **Math** from the toolbar.
+4. **Present** shows the deck from the current slide; press **S** there for the speaker view.
+5. Press **Ctrl+C** in the terminal when you're done. The folder is a normal reveal.js deck: open
+   `index.html` in a browser, even without slidesmith and offline.
+
 The launcher binds the editor to `127.0.0.1` on a free port, opens your browser, and stops the
-container on Ctrl+C. Options: `--yes` (create the folder without asking), `--no-open`, `--rebuild` (force a rebuild; the image is rebuilt automatically when the slidesmith sources change, e.g. after `git pull`).
+container on Ctrl+C. Options: `--yes` (create the folder without asking), `--no-open`,
+`--rebuild` (force a rebuild; the image is rebuilt automatically when the slidesmith sources
+change, e.g. after `git pull`), `--version`, `--help`.
+
+### Updating and uninstalling
+
+- **Update:** `git pull` in the slidesmith folder. The next `slidesmith <folder>` rebuilds the
+  Docker image by itself.
+- **Uninstall:** remove the launcher link (`rm ~/.local/bin/slidesmith`), the images
+  (`docker image ls slidesmith` lists them; `docker image rm slidesmith:<version>`), and if you
+  like the config folder `~/.config/slidesmith/` (your token and saved templates). Your decks
+  are untouched.
+
+### Keyboard shortcuts
+
+`⌘` on macOS, `Ctrl` on Linux.
+
+| Keys                               | Action                                                       |
+| ---------------------------------- | ------------------------------------------------------------ |
+| `⌘Z` / `⇧⌘Z` (`Ctrl+Y`)            | Undo / redo                                                  |
+| `⌘S`                               | Save now (it also saves by itself)                           |
+| Double-click or `Enter`            | Edit the selected element's text                             |
+| `Esc`                              | Stop editing text; again: clear the selection                |
+| Arrow keys (`⇧`: 10 px)            | Move the selection by 1 px                                   |
+| `Delete` / `Backspace`             | Delete the selection                                         |
+| `⌘D`                               | Duplicate the selection                                      |
+| `⌘]` / `⌘[` (`⇧`: to front / back) | Bring forward / send backward                                |
+| `⌥`-drag (`Alt` on Linux)          | Drag a copy                                                  |
+| `⇧` while resizing / drawing       | Keep the aspect ratio / 45° lines                            |
+| Slide list: `⌥`+arrows, `Delete`   | Move the slide (up, down, into or out of a stack), delete it |
+| While presenting: `S`, `F`, `Esc`  | Speaker view, full screen, overview (reveal.js)              |
 
 ### The inspector
 
@@ -272,6 +315,60 @@ connection), pictures outside the deck folder, missing files, and in the single 
 external Markdown and background videos. Files that your own scripts load at runtime can't be
 detected; add them to the folder by hand.
 
+### What slidesmith writes into your deck
+
+Everything stays standard reveal.js HTML. slidesmith adds only what it needs, and plain reveal.js
+ignores all of it:
+
+- `data-ss-*` attributes on elements it manages (shapes, inline SVGs, scale bars, placeholders),
+  and `data-id` / `data-auto-animate` for auto-animate.
+- One `<script type="application/json" class="ss-anim">` block per slide with SVG animations,
+  played by `lib/svg-anim/svg-anim.js`.
+- `lib/` with the pinned reveal.js, KaTeX and svg-anim files (copied once; existing files are
+  never overwritten), `assets/` for pictures, and `theme/custom.css`, in which slidesmith only
+  edits its own marked blocks (`/* slidesmith: … */`).
+- Inline `style` positions (`position: absolute; left/top/width…`) for things you moved.
+
+Markup it doesn't know (custom elements, attributes, classes, scripts) is kept as it is.
+
+### Privacy and security
+
+- The editor is only reachable from your own computer (`127.0.0.1`); requests from other web
+  pages are refused.
+- The container sees only the deck folder and `~/.config/slidesmith/templates/`, runs without
+  root and with a read-only file system.
+- Nothing leaves your computer unless you click an ✨ AI button; see "AI features" for what is
+  sent. The token stays in `~/.config/slidesmith/token` and is passed to the container as an
+  environment variable; it is never written to the deck, the logs or exports.
+
+## Troubleshooting
+
+- **"Docker is not running"**: start Docker Desktop (macOS) or the service
+  (`sudo systemctl start docker`).
+- **"no permission to use Docker"** (Linux): add yourself to the `docker` group
+  (`sudo usermod -aG docker "$USER"`, then log out and in) or use rootless Docker.
+- **The container can't access the folder** (macOS): Docker Desktop shares `/Users`,
+  `/Volumes`, `/private` and `/tmp` by default; a folder elsewhere must be added under
+  Settings → Resources → File sharing.
+- **SELinux** (Fedora, RHEL): the launcher relabels the deck folder and the templates folder
+  (`:z`) so the container may use them; other folders aren't touched.
+- **"Saving failed"**: the banner says why (no permission, disk full, folder moved or deleted).
+  slidesmith retries by itself and saves as soon as the problem is fixed; **Retry** tries at once.
+- **Files in iCloud Drive** with "Optimize Mac Storage" may be offloaded: Docker can't download
+  them, so images or the deck don't load or save ("input/output error"). Keep decks you work on
+  downloaded ("Keep Downloaded" in Finder) or outside iCloud Drive.
+- **"slidesmith has stopped"** banner: the terminal was closed or Ctrl+C was pressed. Download
+  unsaved changes from the banner if it offers that, then run `slidesmith <folder>` again (it
+  opens a new tab).
+- **"this folder is already open"**: slidesmith runs once per folder; the message has the
+  address of the open editor.
+- **"index.html was changed outside slidesmith"**: another program changed the file. Reload from
+  disk to take its version, or overwrite it with what slidesmith shows.
+- **AI**: without a token the ✨ AI tab shows the setup steps. "Usage limit" messages come from
+  your Claude plan and say when it resets.
+- **Export warnings**: see "Export" above; they list what can't be included.
+- **More detail**: `SLIDESMITH_LOG=debug slidesmith <folder>` logs every request in the terminal.
+
 ## Development
 
 ```sh
@@ -283,3 +380,6 @@ npm run test:e2e     # browser checks (Chromium, Firefox, WebKit)
 npm run lint         # ESLint + Prettier + TypeScript
 npm run docker:build && npm run test:launcher
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs all of these on Ubuntu for every push and pull
+request.

@@ -24,6 +24,10 @@ export interface Config {
   builtinTemplatesDir: string;
   /** User slide templates (the container mounts the host config folder here, read-write). */
   templatesDir: string;
+  /** Host path of the templates folder, for messages only (set by the launcher). */
+  hostTemplatesPath: string;
+  /** Log level: `info` (readable lines: start, saves, warnings) or `debug` (every request). */
+  logLevel: 'info' | 'debug';
   version: string;
 }
 
@@ -32,6 +36,8 @@ const repoRoot = resolve(here, '../../..');
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const deckDir = resolve(env.SLIDESMITH_DECK_DIR ?? '/deck');
+  // The image sets /config/templates; outside the container (dev) a folder in the repo.
+  const templatesDir = resolve(env.SLIDESMITH_TEMPLATES_DIR ?? `${repoRoot}/dev-templates`);
   return {
     // Bind to localhost unless told otherwise. The container sets HOST=0.0.0.0 and the
     // launcher publishes the port on 127.0.0.1 only.
@@ -43,8 +49,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     editorDir: resolve(env.SLIDESMITH_EDITOR_DIR ?? `${repoRoot}/packages/editor/dist`),
     sampleDir: resolve(env.SLIDESMITH_SAMPLE_DIR ?? `${repoRoot}/packages/server/static/sample`),
     builtinTemplatesDir: resolve(env.SLIDESMITH_BUILTIN_TEMPLATES_DIR ?? `${repoRoot}/templates`),
-    // The image sets /config/templates; outside the container (dev) a folder in the repo.
-    templatesDir: resolve(env.SLIDESMITH_TEMPLATES_DIR ?? `${repoRoot}/dev-templates`),
+    templatesDir,
+    hostTemplatesPath: env.SLIDESMITH_HOST_TEMPLATES_PATH ?? templatesDir,
+    logLevel: env.SLIDESMITH_LOG === 'debug' ? 'debug' : 'info',
     version: env.SLIDESMITH_VERSION ?? '0.1.0',
   };
 }

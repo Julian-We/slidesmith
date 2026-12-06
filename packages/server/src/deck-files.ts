@@ -150,6 +150,9 @@ export function writeDeckSource(
   force = false,
 ): Promise<{ version: string }> {
   return serialized(async () => {
+    // A missing deck folder (moved or deleted) is an ENOENT here, reported as `deck-gone`,
+    // rather than a conflict about a missing index.html.
+    await stat(config.deckDir);
     const target = await deckPath(config, 'index.html');
     const current = await readDeckSource(config);
     if (!force && (current?.version ?? null) !== baseVersion) {
@@ -170,6 +173,7 @@ export function writeCustomCss(
   force = false,
 ): Promise<{ version: string }> {
   return serialized(async () => {
+    await stat(config.deckDir);
     await mkdir(await deckPath(config, 'theme'), { recursive: true });
     const target = await deckPath(config, CUSTOM_CSS_PATH);
     const current = await readVersioned(config, CUSTOM_CSS_PATH);

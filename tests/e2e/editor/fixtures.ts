@@ -21,6 +21,10 @@ export interface DeckServer {
   /** Fake AI (with `ai` option): queue answers, read the last request the server received. */
   aiQueue(...answers: FakeAiAnswer[]): void;
   aiLastRequest(): { system: string; prompt: string; model: string; schema: boolean } | null;
+  /** Stop the server (like Ctrl+C in the launcher's terminal). */
+  stop(): Promise<void>;
+  /** Start it again on the same port. */
+  restart(): Promise<void>;
 }
 
 /** One canned answer of the fake AI runner (server `SLIDESMITH_AI_FAKE`). */
@@ -80,30 +84,39 @@ export const test = base.extend<{
       // Never a real AI call from tests: no token, and the fake runner when asked for.
       delete env.CLAUDE_CODE_OAUTH_TOKEN;
       if (ai) env.SLIDESMITH_AI_FAKE = aiDir;
-      const proc = spawn('node', [join(repo, 'packages/server/dist/main.js')], {
-        env: {
-          ...env,
-          PORT: '0',
-          HOST: '127.0.0.1',
-          SLIDESMITH_DECK_DIR: dir,
-          SLIDESMITH_TEMPLATES_DIR: templatesDir,
-        },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      procs.push(proc);
-      const url = await new Promise<string>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('server did not start')), 15_000);
-        let buffer = '';
-        proc.stdout!.on('data', (chunk: Buffer) => {
-          buffer += chunk.toString();
-          const m = /Server listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(buffer);
-          if (m) {
-            clearTimeout(timer);
-            resolve(`${m[1]}/`);
-          }
+      const spawnServer = (port: string) => {
+        const proc = spawn('node', [join(repo, 'packages/server/dist/main.js')], {
+          env: {
+            ...env,
+            PORT: port,
+            HOST: '127.0.0.1',
+            SLIDESMITH_DECK_DIR: dir,
+            SLIDESMITH_TEMPLATES_DIR: templatesDir,
+            // The listen address is logged at debug level only.
+            SLIDESMITH_LOG: 'debug',
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
         });
-        proc.on('exit', (code) => reject(new Error(`server exited with ${code}`)));
-      });
+        procs.push(proc);
+        const ready = new Promise<string>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('server did not start')), 15_000);
+          let buffer = '';
+          const onData = (chunk: Buffer) => {
+            buffer += chunk.toString();
+            const m = /Server listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(buffer);
+            if (m) {
+              clearTimeout(timer);
+              resolve(`${m[1]}/`);
+            }
+          };
+          proc.stdout!.on('data', onData);
+          proc.stderr!.on('data', onData);
+          proc.on('exit', (code) => reject(new Error(`server exited with ${code}`)));
+        });
+        return { proc, ready };
+      };
+      let current = spawnServer('0');
+      const url = await current.ready;
       return {
         url,
         dir,
@@ -119,6 +132,18 @@ export const test = base.extend<{
             // no queue yet
           }
           writeFileSync(file, JSON.stringify([...queue, ...answers]));
+        },
+        stop: async () => {
+          const { proc } = current;
+          if (proc.exitCode !== null) return;
+          await new Promise<void>((resolve) => {
+            proc.once('exit', () => resolve());
+            proc.kill('SIGTERM');
+          });
+        },
+        restart: async () => {
+          current = spawnServer(new URL(url).port);
+          await current.ready;
         },
         aiLastRequest: () => {
           try {

@@ -80,9 +80,13 @@ const NO_SELECTION: SelectionInfo = {
 };
 
 export function Editor({ session, snap: realSnap }: Props) {
-  // While an AI suggestion is shown the deck is locked: the UI behaves as read-only.
+  // While an AI suggestion is shown, or the server is gone, the deck is locked: the UI behaves
+  // as read-only.
   const snap = useMemo(
-    () => (realSnap.locked ? { ...realSnap, readOnly: true } : realSnap),
+    () =>
+      realSnap.locked || realSnap.connection === 'lost'
+        ? { ...realSnap, readOnly: true }
+        : realSnap,
     [realSnap],
   );
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -145,8 +149,15 @@ export function Editor({ session, snap: realSnap }: Props) {
     controller.onPointsShape = setPointsShape;
     controllerRef.current = controller;
     ai.attach(controller);
+    // A text edit in progress is committed before the lock when the server goes away, so it is
+    // part of the unsaved changes that can be downloaded.
+    session.setBeforeConnectionLock(() => {
+      controller.stopEditing();
+      controller.selection.select([]);
+    });
     void controller.rebuild();
     return () => {
+      session.setBeforeConnectionLock(null);
       ai.attach(null);
       controller.dispose();
     };

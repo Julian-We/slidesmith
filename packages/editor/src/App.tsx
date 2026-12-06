@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { api } from './api';
 import { CreateDeck } from './components/CreateDeck';
 import { Editor } from './components/Editor';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { DeckSession } from './session/DeckSession';
 
 const session = new DeckSession(api);
@@ -11,13 +12,17 @@ export function App() {
 
   useEffect(() => {
     void session.load();
+    const stopWatching = session.watchConnection();
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (!session.hasUnsavedChanges) return;
       void session.saveNow();
       e.preventDefault();
     };
     window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      stopWatching();
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
   }, []);
 
   useEffect(() => {
@@ -41,7 +46,12 @@ export function App() {
         />
       );
     case 'ready':
-      return <Editor session={session} snap={snap} />;
+      return (
+        <ErrorBoundary session={session}>
+          <Editor session={session} snap={snap} />
+          <CrashForTest />
+        </ErrorBoundary>
+      );
   }
 }
 
@@ -54,4 +64,12 @@ function Message({ title, detail }: { title: string; detail?: string }) {
       </div>
     </div>
   );
+}
+
+/** `?ss-debug=crash` throws during rendering, to check the error screen (tests, manual checks). */
+function CrashForTest() {
+  if (new URLSearchParams(location.search).get('ss-debug') === 'crash') {
+    throw new Error('Test crash (?ss-debug=crash)');
+  }
+  return null;
 }

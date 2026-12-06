@@ -2,7 +2,12 @@ import { access, constants, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import fastifyStatic from '@fastify/static';
-import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
+import Fastify, {
+  LogController,
+  type FastifyBaseLogger,
+  type FastifyInstance,
+  type FastifyReply,
+} from 'fastify';
 import type { Config } from './config';
 import {
   createDeck,
@@ -17,6 +22,7 @@ import {
 } from './deck-files';
 import { deleteTemplate, listTemplates, saveTemplate } from './template-files';
 import { pdfToSvg } from './pdf';
+import { mapFsError } from './errors';
 import {
   AI_MODELS,
   AiError,
@@ -102,16 +108,56 @@ function sendDeckError(reply: FastifyReply, err: unknown) {
   throw err;
 }
 
-export async function buildApp(config: Config, opts: { logger?: boolean; ai?: AiRunner } = {}) {
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export async function buildApp(
+  config: Config,
+  opts: { logger?: boolean | FastifyBaseLogger; ai?: AiRunner } = {},
+) {
   const ai = serializedRunner(
     opts.ai ??
       (process.env.SLIDESMITH_AI_FAKE
         ? fakeRunner(process.env.SLIDESMITH_AI_FAKE)
         : sdkRunner(process.env)),
   );
-  const app: FastifyInstance = Fastify({
-    logger: opts.logger ?? false,
+  const app = Fastify({
+    ...(typeof opts.logger === 'object'
+      ? { loggerInstance: opts.logger }
+      : { logger: opts.logger ?? false }),
+    // One line per request is noise in the launcher's terminal; debug logging adds its own.
+    logController: new LogController({ disableRequestLogging: true }),
     bodyLimit: 64 * 1024 * 1024, // decks with inlined SVG can be large
+  }) as unknown as FastifyInstance;
+
+  if (config.logLevel === 'debug') {
+    app.addHook('onResponse', async (request, reply) => {
+      request.log.debug(
+        `${request.method} ${request.url} ${reply.statusCode} ${Math.round(reply.elapsedTime)} ms`,
+      );
+    });
+  }
+
+  // File-system errors get a code and a message with the host path; anything else is a generic
+  // 500 without details (they are logged in the terminal).
+  app.setErrorHandler((err: Error & { statusCode?: number; code?: string }, request, reply) => {
+    const mapped = mapFsError(config, err);
+    if (mapped) {
+      request.log.warn(mapped.message);
+      return reply.code(mapped.status).send({ error: mapped.code, message: mapped.message });
+    }
+    const status = err.statusCode ?? 500;
+    if (status < 500) {
+      return reply.code(status).send({ error: err.code ?? 'bad-request', message: err.message });
+    }
+    request.log.error({ err }, `${request.method} ${request.url.split('?')[0]} failed`);
+    return reply.code(500).send({
+      error: 'internal',
+      message: 'Something went wrong in slidesmith. Details are in the terminal where it runs.',
+    });
   });
 
   app.addHook('onRequest', async (request, reply) => {
@@ -172,7 +218,9 @@ export async function buildApp(config: Config, opts: { logger?: boolean; ai?: Ai
     async (request, reply) => {
       const { html, baseVersion, force } = request.body;
       try {
-        return await writeDeckSource(config, html, baseVersion, force ?? false);
+        const saved = await writeDeckSource(config, html, baseVersion, force ?? false);
+        request.log.info(`saved index.html (${formatSize(Buffer.byteLength(html))})`);
+        return saved;
       } catch (err) {
         return sendDeckError(reply, err);
       }
@@ -194,6 +242,7 @@ export async function buildApp(config: Config, opts: { logger?: boolean; ai?: Ai
     async (request, reply) => {
       try {
         const source = await createDeck(config, request.body.title);
+        request.log.info('created a new deck (index.html, lib/, assets/, theme/custom.css)');
         return reply.code(201).send(source);
       } catch (err) {
         return sendDeckError(reply, err);
@@ -222,7 +271,9 @@ export async function buildApp(config: Config, opts: { logger?: boolean; ai?: Ai
     async (request, reply) => {
       const { css, baseVersion, force } = request.body;
       try {
-        return await writeCustomCss(config, css, baseVersion, force ?? false);
+        const saved = await writeCustomCss(config, css, baseVersion, force ?? false);
+        request.log.info('saved theme/custom.css');
+        return saved;
       } catch (err) {
         return sendDeckError(reply, err);
       }
@@ -250,7 +301,9 @@ export async function buildApp(config: Config, opts: { logger?: boolean; ai?: Ai
     async (request, reply) => {
       const { name, html, overwrite } = request.body;
       try {
-        return reply.code(201).send(await saveTemplate(config, name, html, overwrite ?? false));
+        const saved = await saveTemplate(config, name, html, overwrite ?? false);
+        request.log.info(`saved template "${name}"`);
+        return reply.code(201).send(saved);
       } catch (err) {
         return sendDeckError(reply, err);
       }
@@ -289,7 +342,11 @@ export async function buildApp(config: Config, opts: { logger?: boolean; ai?: Ai
       return reply.code(400).send({ error: 'bad-asset', message: 'Invalid file name' });
     }
     try {
-      return reply.code(201).send(await saveAsset(config, name, request.body));
+      const saved = await saveAsset(config, name, request.body);
+      request.log.info(
+        `${saved.reused ? 'reused' : 'added'} ${saved.path} (${formatSize(request.body.length)})`,
+      );
+      return reply.code(201).send(saved);
     } catch (err) {
       return sendDeckError(reply, err);
     }
@@ -452,9 +509,11 @@ export async function buildApp(config: Config, opts: { logger?: boolean; ai?: Ai
     return { result };
   });
 
-  app.post('/api/deck/lib', async (_request, reply) => {
+  app.post('/api/deck/lib', async (request, reply) => {
     try {
-      return await ensureLib(config);
+      const result = await ensureLib(config);
+      if (result.copied) request.log.info(`copied ${result.copied} files into lib/`);
+      return result;
     } catch (err) {
       return sendDeckError(reply, err);
     }
