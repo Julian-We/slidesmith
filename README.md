@@ -30,7 +30,9 @@ slidesmith ~/talks/my-deck   # first run builds the Docker image (a few minutes)
 2. Double-click text on the slide to edit it; drag things to move them, the handles resize and
    rotate. Everything is saved to `index.html` as you go (the toolbar says "Saved").
 3. Add slides with **+ Slide** (pick a template), pictures with **Image** (or drop them on the
-   slide), and **Shape ▾**, **Code** or **Math** from the toolbar.
+   slide), and **Shape ▾**, **Code** or **Math** from the toolbar. The slide list on the left
+   shows thumbnails; the buttons above it switch to titles only. Drag slides there to reorder
+   them.
 4. **Present** shows the deck from the current slide; press **S** there for the speaker view.
 5. Press **Ctrl+C** in the terminal when you're done. The folder is a normal reveal.js deck: open
    `index.html` in a browser, even without slidesmith and offline.

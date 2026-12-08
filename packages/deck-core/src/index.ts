@@ -197,3 +197,4 @@ export * from './ai-slide';
 export * from './ai-anim';
 export * from './export';
 export * from './zip';
+export * from './thumbnail';

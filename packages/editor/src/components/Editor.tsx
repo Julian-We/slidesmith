@@ -13,6 +13,7 @@ import {
 } from '@slidesmith/deck-core';
 import { api } from '../api';
 import { PreviewController, type PreviewState } from '../preview/PreviewController';
+import { SlideThumbnails } from '../preview/SlideThumbnails';
 import { AiSession } from '../session/AiSession';
 import { AiContext } from './ai/context';
 import { SuggestionBar } from './SuggestionBar';
@@ -94,6 +95,7 @@ export function Editor({ session, snap: realSnap }: Props) {
   const [ai] = useState(() => new AiSession(api, session));
   useEffect(() => void ai.checkStatus(), [ai]);
   const [preview, setPreview] = useState<PreviewState>({ kind: 'loading' });
+  const [thumbnails, setThumbnails] = useState<SlideThumbnails | null>(null);
   const [selection, setSelection] = useState<SelectionInfo>(NO_SELECTION);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(storedInspectorOpen);
@@ -135,7 +137,11 @@ export function Editor({ session, snap: realSnap }: Props) {
 
   useEffect(() => {
     const controller = new PreviewController(iframeRef.current!, session);
-    controller.onState = setPreview;
+    const thumbs = new SlideThumbnails(session, controller);
+    controller.onState = (state) => {
+      setPreview(state);
+      thumbs.previewState(state);
+    };
     controller.onSelection = setSelection;
     controller.onImageFiles = (files, at) => addImages(files, at);
     controller.onChooseImage = () => placeholderInput.current?.click();
@@ -148,6 +154,7 @@ export function Editor({ session, snap: realSnap }: Props) {
     controller.onShapeTool = setShapeTool;
     controller.onPointsShape = setPointsShape;
     controllerRef.current = controller;
+    setThumbnails(thumbs);
     ai.attach(controller);
     // A text edit in progress is committed before the lock when the server goes away, so it is
     // part of the unsaved changes that can be downloaded.
@@ -159,9 +166,15 @@ export function Editor({ session, snap: realSnap }: Props) {
     return () => {
       session.setBeforeConnectionLock(null);
       ai.attach(null);
+      thumbs.dispose();
       controller.dispose();
     };
   }, [session, ai]);
+
+  const customCssSaved = useCallback(() => {
+    controllerRef.current?.reloadCustomCss();
+    thumbnails?.customCssSaved();
+  }, [thumbnails]);
 
   // Shortcuts when the focus is in the editor UI rather than in the preview.
   useEffect(() => {
@@ -432,6 +445,7 @@ export function Editor({ session, snap: realSnap }: Props) {
               setSaveTemplate(path);
             }}
             onDuplicateWithEndState={duplicateWithEndState}
+            thumbnails={thumbnails}
           />
           <main className="stage-column">
             <SuggestionBar
@@ -479,7 +493,7 @@ export function Editor({ session, snap: realSnap }: Props) {
                 readOnly={snap.readOnly}
                 hasLink={snap.hasCustomCssLink}
                 onAddLink={() => session.addCustomCssLink()}
-                onSaved={() => controllerRef.current?.reloadCustomCss()}
+                onSaved={customCssSaved}
                 onClose={() => setPanel(null)}
               />
             </Suspense>
@@ -493,7 +507,7 @@ export function Editor({ session, snap: realSnap }: Props) {
               selection={commands}
               onShowStep={showStep}
               onError={setUploadError}
-              onCustomCssSaved={() => controllerRef.current?.reloadCustomCss()}
+              onCustomCssSaved={customCssSaved}
               onHide={() => showInspector(false)}
               anim={animActions}
               onHighlightLayer={highlightLayer}

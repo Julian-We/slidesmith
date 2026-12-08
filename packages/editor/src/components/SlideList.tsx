@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { dropTarget, getSlideAt, keyboardMoveTarget, type MoveTarget } from '@slidesmith/deck-core';
+import type { SlideThumbnails } from '../preview/SlideThumbnails';
 import type { DeckSession, SlideItem } from '../session/DeckSession';
+import { SlideThumb } from './SlideThumb';
 
 interface Props {
   session: DeckSession;
@@ -14,6 +16,22 @@ interface Props {
   onSaveTemplate: (path: number[]) => void;
   /** Copy a slide with the end state of its SVG animations (shown for slides with an SVG). */
   onDuplicateWithEndState: (path: number[]) => void;
+  /** Thumbnail contents (null until the preview exists). */
+  thumbnails: SlideThumbnails | null;
+}
+
+type ListMode = 'thumbs' | 'list';
+const MODE_KEY = 'slidesmith.slideListMode';
+/** Thumbnail widths (px) of top-level and vertical slides. */
+const THUMB_WIDTH = 96;
+const THUMB_WIDTH_VERTICAL = 80;
+
+function storedMode(): ListMode {
+  try {
+    return localStorage.getItem(MODE_KEY) === 'list' ? 'list' : 'thumbs';
+  } catch {
+    return 'thumbs';
+  }
 }
 
 /** Pointer offset (px) to the right that turns a drop into a vertical slide. */
@@ -30,7 +48,8 @@ interface DragState {
 }
 
 /**
- * Sidebar list of slides: "1 · Title", vertical slides indented as "2.1 · Title".
+ * Sidebar list of slides: a small thumbnail with "1 · Title" (or titles only, switchable and
+ * remembered in the browser), vertical slides indented as "2.1 · Title".
  * Drag a row to reorder (pointer > 24 px to the right → vertical), ⋯ menu for slide commands,
  * Alt+arrows to move, Delete to delete.
  */
@@ -44,7 +63,18 @@ export function SlideList({
   onAddSlide,
   onSaveTemplate,
   onDuplicateWithEndState,
+  thumbnails,
 }: Props) {
+  const [mode, setMode] = useState<ListMode>(storedMode);
+  const changeMode = (next: ListMode) => {
+    setMode(next);
+    try {
+      localStorage.setItem(MODE_KEY, next);
+    } catch {
+      // private mode: not remembered
+    }
+  };
+  const showThumbs = mode === 'thumbs' && !!thumbnails;
   const current = currentPath.join('.');
   const hasSvg = (path: number[]) => {
     const section = session.doc && getSlideAt(session.doc, path);
@@ -161,7 +191,33 @@ export function SlideList({
   const dropIndent = dropLine?.target?.kind === 'vertical';
 
   return (
-    <nav className="slide-list" aria-label="Slides">
+    <nav className={`slide-list${showThumbs ? ' thumbs' : ''}`} aria-label="Slides">
+      <div className="slide-list-mode" role="group" aria-label="Slide list view">
+        <button
+          type="button"
+          aria-pressed={mode === 'thumbs'}
+          title="Thumbnails"
+          aria-label="Thumbnails"
+          onClick={() => changeMode('thumbs')}
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <rect x="1" y="2" width="6" height="4" rx="1" />
+            <rect x="1" y="10" width="6" height="4" rx="1" />
+            <path d="M9 4h6M9 12h6" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          aria-pressed={mode === 'list'}
+          title="List"
+          aria-label="List"
+          onClick={() => changeMode('list')}
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path d="M1 3h14M1 8h14M1 13h14" />
+          </svg>
+        </button>
+      </div>
       <ol ref={listRef}>
         {slides.map((s, i) => {
           const number = s.path.map((n) => n + 1).join('.');
@@ -170,6 +226,18 @@ export function SlideList({
           const prevTop = s.path[0]! > 0 && !inStack;
           const prevIsStack =
             prevTop && slides.some((x) => x.isStack && x.path[0] === s.path[0]! - 1);
+          const section =
+            showThumbs && !s.isStack && session.doc ? getSlideAt(session.doc, s.path) : null;
+          const label = (
+            <>
+              <span className="num">{number}</span>
+              {s.untitled ? (
+                <span className="title muted">Untitled</span>
+              ) : (
+                <span className="title">{s.title}</span>
+              )}
+            </>
+          );
           return (
             <li key={s.key} className={`row${inStack ? ' vertical' : ''}`}>
               {dropLine && dropLine.gap === i && (
@@ -199,11 +267,17 @@ export function SlideList({
                     if (e.detail === 0) onSelect(s.isStack ? [...s.path, 0] : s.path);
                   }}
                 >
-                  <span className="num">{number}</span>
-                  {s.untitled ? (
-                    <span className="title muted">Untitled</span>
+                  {section && thumbnails ? (
+                    <>
+                      <SlideThumb
+                        thumbnails={thumbnails}
+                        section={section}
+                        width={inStack ? THUMB_WIDTH_VERTICAL : THUMB_WIDTH}
+                      />
+                      <span className="row-label">{label}</span>
+                    </>
                   ) : (
-                    <span className="title">{s.title}</span>
+                    label
                   )}
                   {s.autoAnimate && (
                     <span
