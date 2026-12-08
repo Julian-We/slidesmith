@@ -8,7 +8,7 @@ Features: slides you drag, resize and rotate freely; text, images (also TIFF and
 highlighting, KaTeX math and speaker notes; templates and themes; fragments and auto-animate;
 SVG figures whose named groups animate step by step, along paths and across slides; shapes,
 arrows, callouts and scale bars; optional AI help through your Claude subscription; export as an
-offline folder or a single HTML file. See `CLAUDE.md` for the spec and roadmap.
+offline folder, a single HTML file or a PDF. See `CLAUDE.md` for the spec and roadmap.
 
 ## Requirements
 
@@ -302,8 +302,7 @@ changed.
 ### Export
 
 The deck folder itself already opens offline (`index.html` loads reveal.js from its own `lib/`).
-To pass a deck on, use **Export ▾** in the toolbar. Both exports are downloads, the deck is not
-changed:
+To pass a deck on, use **Export ▾** in the toolbar. The deck itself is never changed:
 
 - **Offline folder (.zip)**: one folder with `index.html`, the `lib/` files, theme CSS and assets
   the deck uses. Unused assets and the originals of converted TIFF/PDF files are left out. Decks
@@ -311,6 +310,12 @@ changed:
 - **Single HTML file**: styles, scripts, fonts, pictures and media inlined, so it can be mailed
   or put on a USB stick. Math is pre-rendered; code highlighting, speaker notes (S) and SVG
   animations work as in the deck. Above 25 MB the dialog warns (videos make files big).
+- **PDF (print)**: opens the slides as pages in a new tab (reveal.js's print layout) and then
+  the browser's Print dialog; choose "Save as PDF". Pages have the slide size. Choose one page
+  per slide (all build steps shown, SVG animations at their end) or one page per build step (an
+  animated SVG changes from page to page), and optionally the speaker notes on a page after each
+  slide. Chrome and Edge give the best result; set Margins to "None" and turn on "Background
+  graphics" if backgrounds are missing. Allow pop-ups if the browser blocks the new tab.
 
 The dialog lists anything that can't come along: links to the internet (kept, they need a
 connection), pictures outside the deck folder, missing files, and in the single file iframes,

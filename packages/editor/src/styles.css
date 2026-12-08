@@ -1453,3 +1453,31 @@ button.link.small {
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
 }
+
+/* PDF export dialog */
+.pdf-pages {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pdf-pages label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pdf-pages legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+.pdf-notes {
+  display: block;
+  margin-top: 10px;
+}
+.pdf-tips {
+  margin: 10px 0 0;
+  padding-left: 18px;
+}

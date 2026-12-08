@@ -198,3 +198,4 @@ export * from './ai-anim';
 export * from './export';
 export * from './zip';
 export * from './thumbnail';
+export * from './print';

@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ExportWarning, ExportWarningKind } from '@slidesmith/deck-core';
+import type { ExportWarning, ExportWarningKind, PrintOptions } from '@slidesmith/deck-core';
 import {
   buildExport,
   cleanBaseName,
   downloadBlob,
   exportBlob,
   formatBytes,
+  openPrintView,
   type BuiltExport,
   type ExportKind,
+  type FileExportKind,
 } from '../export/run-export';
 
 /** Toolbar "Export ▾". */
@@ -51,6 +53,10 @@ export function ExportMenu({ onExport }: { onExport: (kind: ExportKind) => void 
           <button type="button" role="menuitem" onClick={() => pick('single')}>
             <strong>Single HTML file…</strong>
             <span className="muted small">Everything inlined in one file, easy to send</span>
+          </button>
+          <button type="button" role="menuitem" onClick={() => pick('pdf')}>
+            <strong>PDF (print)…</strong>
+            <span className="muted small">The browser’s Print dialog: Save as PDF</span>
           </button>
         </div>
       )}
@@ -123,14 +129,139 @@ function Warnings({ built }: { built: BuiltExport }) {
   );
 }
 
-/** Build an export, show what's in it and download it. */
-export function ExportDialog(props: {
+interface DialogProps {
   kind: ExportKind;
   /** The deck as saved. */
   html: string;
   defaultName: string;
   onClose: () => void;
-}) {
+}
+
+/** The export dialog for `kind`. */
+export function ExportDialog(props: DialogProps) {
+  if (props.kind === 'pdf') return <PrintDialog html={props.html} onClose={props.onClose} />;
+  return <FileExportDialog {...props} kind={props.kind} />;
+}
+
+const PDF_OPTIONS_KEY = 'slidesmith.pdfOptions';
+
+function storedPdfOptions(): PrintOptions {
+  try {
+    const v = JSON.parse(localStorage.getItem(PDF_OPTIONS_KEY) ?? '{}') as Partial<PrintOptions>;
+    return { separateFragments: v.separateFragments === true, notes: v.notes === true };
+  } catch {
+    return { separateFragments: false, notes: false };
+  }
+}
+
+/** PDF: options, browser tips, and a button that opens the print view in a new tab. */
+function PrintDialog(props: { html: string; onClose: () => void }) {
+  const [options, setOptions] = useState(storedPdfOptions);
+  const [result, setResult] = useState<'opened' | 'blocked' | { error: string } | null>(null);
+  const change = (patch: Partial<PrintOptions>) => {
+    const next = { ...options, ...patch };
+    setOptions(next);
+    setResult(null);
+    try {
+      localStorage.setItem(PDF_OPTIONS_KEY, JSON.stringify(next));
+    } catch {
+      // private mode: not remembered
+    }
+  };
+  const open = () => {
+    try {
+      setResult(openPrintView(props.html, options));
+    } catch (e) {
+      setResult({ error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}
+    >
+      <form
+        className="modal export-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Export PDF"
+        onSubmit={(e) => {
+          e.preventDefault();
+          open();
+        }}
+        onKeyDown={(e) => e.key === 'Escape' && props.onClose()}
+      >
+        <h2>Export PDF</h2>
+        <p className="small muted">
+          Opens the slides as pages in a new tab (reveal.js’s print layout) and then the browser’s
+          Print dialog: choose “Save as PDF”. Pages have the size of the slides.
+        </p>
+        <fieldset className="pdf-pages">
+          <legend>Pages</legend>
+          <label>
+            <input
+              type="radio"
+              name="pdf-pages"
+              checked={!options.separateFragments}
+              onChange={() => change({ separateFragments: false })}
+            />{' '}
+            One page per slide (all build steps shown)
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="pdf-pages"
+              checked={options.separateFragments}
+              onChange={() => change({ separateFragments: true })}
+            />{' '}
+            One page per build step (fragments and SVG animation steps)
+          </label>
+        </fieldset>
+        <label className="pdf-notes">
+          <input
+            type="checkbox"
+            checked={options.notes}
+            onChange={(e) => change({ notes: e.target.checked })}
+          />{' '}
+          Include speaker notes (on a page after each slide)
+        </label>
+        <ul className="small muted pdf-tips">
+          <li>Chrome or Edge give the best result.</li>
+          <li>
+            In the Print dialog set Margins to “None”, and turn on “Background graphics” if
+            backgrounds are missing.
+          </li>
+        </ul>
+        {result === 'opened' && (
+          <p className="small" role="status">
+            The print view opened in a new tab.
+          </p>
+        )}
+        {result === 'blocked' && (
+          <p className="warning small" role="alert">
+            The browser blocked the new tab. Allow pop-ups for this page and try again.
+          </p>
+        )}
+        {result && typeof result === 'object' && (
+          <p className="warning small" role="alert">
+            {result.error}
+          </p>
+        )}
+        <div className="modal-actions">
+          <button type="button" onClick={props.onClose}>
+            Close
+          </button>
+          <button type="submit" className="primary" autoFocus>
+            Open print view
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/** Build an export, show what's in it and download it. */
+function FileExportDialog(props: DialogProps & { kind: FileExportKind }) {
   const { kind } = props;
   const [name, setName] = useState(props.defaultName);
   const [built, setBuilt] = useState<BuiltExport | null>(null);

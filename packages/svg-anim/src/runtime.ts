@@ -425,7 +425,9 @@ export class SlideAnimator {
     } catch {
       // keep the default
     }
-    const n = (svg.querySelectorAll('filter[data-ss-glow]').length + 1).toString();
+    // Unique in the document: print view has copies of the same slide (same element ids), and
+    // url(#…) resolves to the first element with an id.
+    const n = (doc.querySelectorAll('filter[data-ss-glow]').length + 1).toString();
     const filter = doc.createElementNS(SVG_NS, 'filter') as SVGFilterElement;
     filter.setAttribute('id', `${el.id || 'ss'}-ss-glow-${n}`);
     filter.setAttribute('data-ss-glow', '');
@@ -541,6 +543,25 @@ export class SlideAnimator {
     }
     this.position = k;
     this.syncLoops(k);
+  }
+
+  /**
+   * Show the states after `k` steps as plain inline styles (no animations, no loops), e.g. for
+   * printing: browsers don't reliably print animated values.
+   */
+  bake(k: number): void {
+    this.set(k);
+    this.stopLoops();
+    for (const list of this.anims.values()) {
+      for (const a of list) {
+        try {
+          a.commitStyles();
+        } catch {
+          // not rendered (display: none): nothing to show anyway
+        }
+      }
+    }
+    this.cancelAll();
   }
 
   // ---- loops ----

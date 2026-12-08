@@ -11,6 +11,9 @@
  *   then the entry run plays.
  * - With `svgAnim: { manual: true }` (the slidesmith editor) nothing happens automatically; the
  *   editor drives it through {@link editor}.
+ * - In reveal's print view (`view: 'print'` or `?print-pdf`), each page shows the SVG state for
+ *   the fragments visible on it, baked into inline styles; then `svg-anim-print-ready` is
+ *   dispatched on the document (and `data-svg-anim-print` set on `<html>`).
  */
 import { SlideAnimator, injectStyle, layerTransform } from './runtime';
 import type { LayerState } from './state';
@@ -80,6 +83,33 @@ function morph(
   return next.morphFrom(previous.displayed(), shared, timing);
 }
 
+/** Steps shown when entering a slide: the runs up to the last visible step placeholder. */
+function visibleRuns(a: SlideAnimator, section: Element): number[] {
+  return Array.from(section.querySelectorAll('[data-svg-step].visible'))
+    .map((f) => a.runIndex(f.getAttribute('data-svg-step')!))
+    .filter((i) => i >= 0);
+}
+
+/** Print view: every page (a copy of a slide at one build step) gets its SVG state baked in. */
+function printStates(doc: Document) {
+  for (const page of Array.from(doc.querySelectorAll('.pdf-page'))) {
+    const section = Array.from(page.children).find((el) => el.localName === 'section');
+    if (!section) continue;
+    const a = new SlideAnimator(section);
+    if (!a.steps.length) continue;
+    const visible = visibleRuns(a, section);
+    // Without visible click steps the audience saw the entry run play.
+    const k = visible.length
+      ? a.positionAfter(Math.max(...visible))
+      : a.runs[0]?.trigger === 'entry'
+        ? a.positionAfter(0)
+        : 0;
+    a.bake(k);
+  }
+  doc.documentElement.setAttribute('data-svg-anim-print', '');
+  doc.dispatchEvent(new Event('svg-anim-print-ready'));
+}
+
 function enter(
   section: Element | undefined,
   previousSlide?: Element,
@@ -94,9 +124,7 @@ function enter(
   const a = animatorOf(section);
   current = a;
   a.reset();
-  const visible = Array.from(section.querySelectorAll('[data-svg-step].visible'))
-    .map((f) => a.runIndex(f.getAttribute('data-svg-step')!))
-    .filter((i) => i >= 0);
+  const visible = visibleRuns(a, section);
   a.set(visible.length ? a.positionAfter(Math.max(...visible)) : 0);
   const prev = previousSlide && previous?.section === previousSlide ? previous : null;
   const morphing =
@@ -117,6 +145,10 @@ export function init(deck: RevealApi): void {
   injectStyle(document);
   const config = (deck.getConfig().svgAnim ?? {}) as { manual?: boolean };
   if (config.manual) return;
+  if (deck.getConfig().view === 'print' || /print-pdf/i.test(window.location.search)) {
+    deck.on('pdf-ready', () => printStates(document));
+    return;
+  }
   deck.on('ready', (e) => enter(e.currentSlide));
   deck.on('slidechanged', (e) => enter(e.currentSlide, e.previousSlide, deck.getConfig()));
   deck.on('fragmentshown', (e) => {

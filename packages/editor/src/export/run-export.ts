@@ -2,12 +2,16 @@
  * Phase 7 exports in the editor: deck files are read from `/deck/…` (the bundled runtime under
  * `/vendor/…` stands in for `lib/` files an older deck lacks), math is pre-rendered with the
  * vendored KaTeX, and the result is downloaded by the browser. Nothing is written to the deck.
+ * PDF (Phase 8b-2) opens reveal's print view of the deck in a new tab.
  */
 import {
   createZip,
   exportFolder,
   exportSingleFile,
+  parseDeck,
+  printDeck,
   type ExportLoader,
+  type PrintOptions,
   type ExportWarning,
   type ExportedFile,
 } from '@slidesmith/deck-core';
@@ -60,10 +64,11 @@ async function loadAutoRender(): Promise<NonNullable<AutoRenderWindow['renderMat
   return w.renderMathInElement;
 }
 
-export type ExportKind = 'folder' | 'single';
+export type ExportKind = 'folder' | 'single' | 'pdf';
+export type FileExportKind = Exclude<ExportKind, 'pdf'>;
 
 export interface BuiltExport {
-  kind: ExportKind;
+  kind: FileExportKind;
   /** Folder: deck-relative path → bytes. */
   files?: Map<string, Uint8Array>;
   /** Single file: the HTML. */
@@ -75,7 +80,7 @@ export interface BuiltExport {
 }
 
 /** Collect an export of `html` (the deck as saved). */
-export async function buildExport(kind: ExportKind, html: string): Promise<BuiltExport> {
+export async function buildExport(kind: FileExportKind, html: string): Promise<BuiltExport> {
   const parser = new DOMParser();
   if (kind === 'folder') {
     const { files, warnings } = await exportFolder(html, parser, deckLoader);
@@ -108,6 +113,22 @@ export async function exportBlob(built: BuiltExport, name: string): Promise<Blob
   }));
   const parts = await createZip(entries);
   return new Blob(parts as BlobPart[], { type: 'application/zip' });
+}
+
+/**
+ * PDF export: open a print copy of `html` (reveal's print view) in a new tab, which opens the
+ * Print dialog when it is ready. Call it from a click handler (pop-up blockers). Throws for decks
+ * that can't be printed.
+ */
+export function openPrintView(html: string, options: PrintOptions): 'opened' | 'blocked' {
+  const doc = parseDeck(html, new DOMParser());
+  const out = printDeck(doc, options, `${window.location.origin}/deck/`);
+  const win = window.open('', '_blank');
+  if (!win) return 'blocked';
+  const url = URL.createObjectURL(new Blob([out], { type: 'text/html' }));
+  win.location.href = url;
+  setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
+  return 'opened';
 }
 
 export function downloadBlob(blob: Blob, fileName: string): void {
