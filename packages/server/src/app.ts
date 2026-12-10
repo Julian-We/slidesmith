@@ -12,7 +12,6 @@ import type { Config } from './config';
 import {
   createDeck,
   DeckError,
-  ensureLib,
   isFolderEmpty,
   readCustomCss,
   readDeckSource,
@@ -21,6 +20,7 @@ import {
   writeDeckSource,
 } from './deck-files';
 import { deleteTemplate, listTemplates, saveTemplate } from './template-files';
+import { ensureLib, libStatus, restoreLib, updateLib } from './lib-files';
 import { pdfToSvg } from './pdf';
 import { mapFsError } from './errors';
 import {
@@ -101,6 +101,7 @@ function sendDeckError(reply: FastifyReply, err: unknown) {
       'bad-template': 400,
       'not-found': 404,
       'no-tool': 501,
+      'lib-undo-gone': 410,
     }[err.code];
     const extra = 'version' in err ? { version: (err as { version: unknown }).version } : {};
     return reply.code(status).send({ error: err.code, message: err.message, ...extra });
@@ -227,7 +228,7 @@ export async function buildApp(
     },
   );
 
-  app.post<{ Body: { title: string } }>(
+  app.post<{ Body: { title: string; size?: { width: number; height: number } } }>(
     '/api/deck/create',
     {
       schema: {
@@ -235,13 +236,24 @@ export async function buildApp(
           type: 'object',
           required: ['title'],
           additionalProperties: false,
-          properties: { title: { type: 'string', maxLength: 500 } },
+          properties: {
+            title: { type: 'string', maxLength: 500 },
+            size: {
+              type: 'object',
+              required: ['width', 'height'],
+              additionalProperties: false,
+              properties: {
+                width: { type: 'integer', minimum: 320, maximum: 7680 },
+                height: { type: 'integer', minimum: 320, maximum: 7680 },
+              },
+            },
+          },
         },
       },
     },
     async (request, reply) => {
       try {
-        const source = await createDeck(config, request.body.title);
+        const source = await createDeck(config, request.body.title, request.body.size);
         request.log.info('created a new deck (index.html, lib/, assets/, theme/custom.css)');
         return reply.code(201).send(source);
       } catch (err) {
@@ -518,6 +530,61 @@ export async function buildApp(
       return sendDeckError(reply, err);
     }
   });
+
+  app.get('/api/deck/lib', async () => libStatus(config));
+
+  app.post<{ Body: { replace: string[] } }>(
+    '/api/deck/lib/update',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['replace'],
+          additionalProperties: false,
+          properties: {
+            replace: { type: 'array', maxItems: 1000, items: { type: 'string', maxLength: 300 } },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      try {
+        const result = await updateLib(config, request.body.replace);
+        if (result.changed) request.log.info(`updated ${result.changed} files in lib/`);
+        return result;
+      } catch (err) {
+        return sendDeckError(reply, err);
+      }
+    },
+  );
+
+  app.post<{ Body: { updateId: string; state: 'before' | 'after' } }>(
+    '/api/deck/lib/restore',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['updateId', 'state'],
+          additionalProperties: false,
+          properties: {
+            updateId: { type: 'string', maxLength: 64 },
+            state: { type: 'string', enum: ['before', 'after'] },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      try {
+        const result = await restoreLib(config, request.body.updateId, request.body.state);
+        request.log.info(
+          request.body.state === 'before' ? 'restored lib/ (undo)' : 'updated lib/ again (redo)',
+        );
+        return result;
+      } catch (err) {
+        return sendDeckError(reply, err);
+      }
+    },
+  );
 
   // Read-only static mounts. Only the first registration decorates the reply.
   // Deck folder: dotfiles are never served.

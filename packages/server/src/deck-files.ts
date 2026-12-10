@@ -4,13 +4,12 @@
  * - paths are resolved and checked against the folder,
  * - no write goes through a symbolic link (a link could point outside the folder),
  * - existing files are never overwritten, except `index.html` and `theme/custom.css` through a
- *   version-checked save.
+ *   version-checked save, and slidesmith's own `lib/` files when the user updates them
+ *   (lib-files.ts).
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { constants } from 'node:fs';
 import {
   chmod,
-  copyFile,
   lstat,
   mkdir,
   readdir,
@@ -23,6 +22,7 @@ import {
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { createStarterDeck, CUSTOM_CSS_PATH, STARTER_CUSTOM_CSS } from '@slidesmith/deck-core';
 import type { Config } from './config';
+import { ensureLib } from './lib-files';
 
 export class DeckError extends Error {
   constructor(
@@ -34,7 +34,8 @@ export class DeckError extends Error {
       | 'bad-asset'
       | 'bad-template'
       | 'not-found'
-      | 'no-tool',
+      | 'no-tool'
+      | 'lib-undo-gone',
     message: string,
   ) {
     super(message);
@@ -123,7 +124,7 @@ export function serialized<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /** Write a file atomically: temp file in the same folder, then rename over the target. */
-export async function atomicWrite(target: string, data: string): Promise<void> {
+export async function atomicWrite(target: string, data: string | Uint8Array): Promise<void> {
   const tmp = join(dirname(target), `.${randomBytes(6).toString('hex')}.slidesmith-tmp`);
   try {
     await writeFile(tmp, data, { flag: 'wx' });
@@ -188,32 +189,12 @@ export function writeCustomCss(
   });
 }
 
-/** Copy vendored files into `lib/` that are missing there. Existing files are left alone. */
-export async function ensureLib(config: Config): Promise<{ copied: number }> {
-  const src = resolve(config.vendorDir);
-  if (!(await exists(src))) throw new Error(`Vendored runtime not found at ${src}`);
-  let copied = 0;
-  const walk = async (rel: string) => {
-    const dest = await deckPath(config, join('lib', rel));
-    await mkdir(dest, { recursive: true });
-    for (const entry of await readdir(join(src, rel), { withFileTypes: true })) {
-      const childRel = join(rel, entry.name);
-      if (entry.isDirectory()) {
-        await walk(childRel);
-      } else if (entry.isFile()) {
-        const target = await deckPath(config, join('lib', childRel));
-        if (await exists(target)) continue;
-        await copyFile(join(src, childRel), target, constants.COPYFILE_EXCL);
-        copied++;
-      }
-    }
-  };
-  await walk('');
-  return { copied };
-}
-
 /** Create a new deck: `lib/`, `assets/`, `theme/custom.css` and `index.html` (none overwritten). */
-export async function createDeck(config: Config, title: string): Promise<DeckSource> {
+export async function createDeck(
+  config: Config,
+  title: string,
+  size?: { width: number; height: number },
+): Promise<DeckSource> {
   return serialized(async () => {
     const index = await deckPath(config, 'index.html');
     if (await exists(index)) throw new DeckError('exists', 'index.html already exists');
@@ -222,7 +203,7 @@ export async function createDeck(config: Config, title: string): Promise<DeckSou
     await mkdir(await deckPath(config, 'theme'), { recursive: true });
     const css = await deckPath(config, 'theme/custom.css');
     if (!(await exists(css))) await writeFile(css, STARTER_CUSTOM_CSS, { flag: 'wx' });
-    const html = createStarterDeck({ title });
+    const html = createStarterDeck({ title, size });
     await writeFile(index, html, { flag: 'wx' });
     return { html, version: versionOf(html) };
   });

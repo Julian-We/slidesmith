@@ -45,6 +45,10 @@ interface Props {
   onShowStep: (section: Element | null, step: number | null) => void;
   onError: (message: string) => void;
   onCustomCssSaved: () => void;
+  /** Open the lib/ update dialog (Setup → Deck files). */
+  onOpenLibUpdate: () => void;
+  /** Open the slide size dialog (Setup → Deck). */
+  onOpenSlideSize: () => void;
   onHide: () => void;
   anim: AnimActions;
   /** Outline an SVG layer (deck element) in the preview. */
@@ -240,6 +244,10 @@ export function Inspector(props: Props) {
             hasCustomCssLink={snap.hasCustomCssLink}
             onError={props.onError}
             onCustomCssSaved={props.onCustomCssSaved}
+            libStatus={snap.libStatus}
+            onOpenLibUpdate={props.onOpenLibUpdate}
+            slideSize={snap.slideSize}
+            onOpenSlideSize={props.onOpenSlideSize}
           />
         )}
       </div>

@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react';
+import { SLIDE_SIZE_PRESETS } from '@slidesmith/deck-core';
 import type { DeckStatus } from '../api';
 import type { DeckSession } from '../session/DeckSession';
 
 export function CreateDeck({ session, status }: { session: DeckSession; status: DeckStatus }) {
   const [title, setTitle] = useState('');
+  const [sizeId, setSizeId] = useState<string>(SLIDE_SIZE_PRESETS[0].id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -12,7 +14,8 @@ export function CreateDeck({ session, status }: { session: DeckSession; status: 
     setBusy(true);
     setError(null);
     try {
-      await session.create(title);
+      const p = SLIDE_SIZE_PRESETS.find((s) => s.id === sizeId) ?? SLIDE_SIZE_PRESETS[0];
+      await session.create(title, { width: p.width, height: p.height });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setBusy(false);
@@ -48,6 +51,17 @@ export function CreateDeck({ session, status }: { session: DeckSession; status: 
             maxLength={500}
           />
         </label>
+        <label className="field">
+          <span>Slide size</span>
+          <select value={sizeId} onChange={(e) => setSizeId(e.target.value)}>
+            {SLIDE_SIZE_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label} ({p.width}×{p.height})
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="muted small">Can be changed later in Setup, also to a custom size.</p>
         {error && (
           <p className="error" role="alert">
             {error}

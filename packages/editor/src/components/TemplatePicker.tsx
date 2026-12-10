@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { parseTemplate } from '@slidesmith/deck-core';
+import { instantiateTemplate, parseTemplate } from '@slidesmith/deck-core';
 import { api } from '../api';
-import { deckStylesHtml, THUMB_CANVAS, thumbnailSrcdoc } from '../preview/thumbnail';
+import { deckStylesHtml, thumbnailSrcdoc } from '../preview/thumbnail';
 
 interface Props {
   /** The deck document (for its stylesheets). */
   doc: Document;
   revealExternal: boolean;
+  /** The deck's slide canvas: thumbnails show templates scaled to it, as they'd be inserted. */
+  canvas: { width: number; height: number };
   title: string;
   readOnly: boolean;
   onPick: (html: string) => void;
@@ -23,7 +25,23 @@ interface Item {
 
 const LAST_KEY = 'slidesmith.lastTemplate';
 const THUMB_WIDTH = 224;
-const SCALE = THUMB_WIDTH / THUMB_CANVAS.width;
+const THUMB_HEIGHT = 126;
+
+/** Thumbnail box for the canvas: 224 px wide, or 126 px tall for narrower slides. */
+function thumbBox(canvas: { width: number; height: number }) {
+  const wide = canvas.width / canvas.height >= THUMB_WIDTH / THUMB_HEIGHT;
+  const scale = wide ? THUMB_WIDTH / canvas.width : THUMB_HEIGHT / canvas.height;
+  return { width: canvas.width * scale, height: canvas.height * scale, scale };
+}
+
+/** The template as it would be inserted into this deck (scaled to its canvas). */
+function previewHtml(doc: Document, html: string, canvas: { width: number; height: number }) {
+  try {
+    return instantiateTemplate(doc, html, canvas);
+  } catch {
+    return html;
+  }
+}
 
 function lastUsed(): string | null {
   try {
@@ -34,7 +52,16 @@ function lastUsed(): string | null {
 }
 
 /** Modal grid of templates rendered in the deck's theme. */
-export function TemplatePicker({ doc, revealExternal, title, readOnly, onPick, onClose }: Props) {
+export function TemplatePicker({
+  doc,
+  revealExternal,
+  canvas,
+  title,
+  readOnly,
+  onPick,
+  onClose,
+}: Props) {
+  const box = thumbBox(canvas);
   const [items, setItems] = useState<Item[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -139,16 +166,26 @@ export function TemplatePicker({ doc, revealExternal, title, readOnly, onPick, o
                 title={item.error ? `Can’t be used: ${item.error}` : item.name}
                 onClick={() => pick(item)}
               >
-                <span className="tpl-thumb" style={{ width: THUMB_WIDTH }}>
-                  {item.html ? (
-                    <iframe
-                      title={`${item.name} preview`}
-                      tabIndex={-1}
-                      srcDoc={thumbnailSrcdoc(styles, item.html, SCALE)}
-                    />
-                  ) : (
-                    <span className="tpl-error small">{item.error}</span>
-                  )}
+                <span
+                  className="tpl-thumb-box"
+                  style={{ width: THUMB_WIDTH, height: THUMB_HEIGHT }}
+                >
+                  <span className="tpl-thumb" style={{ width: box.width, height: box.height }}>
+                    {item.html ? (
+                      <iframe
+                        title={`${item.name} preview`}
+                        tabIndex={-1}
+                        srcDoc={thumbnailSrcdoc(
+                          styles,
+                          previewHtml(doc, item.html, canvas),
+                          box.scale,
+                          canvas,
+                        )}
+                      />
+                    ) : (
+                      <span className="tpl-error small">{item.error}</span>
+                    )}
+                  </span>
                 </span>
                 <span className="tpl-name">{item.name}</span>
               </button>

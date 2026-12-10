@@ -56,6 +56,11 @@ import {
   pluginStatus,
   getRevealOptions,
   setRevealOption as setRevealOptionOp,
+  countPositionedSlides,
+  getSlideSize,
+  setSlideSize as setSlideSizeOp,
+  type SlideSize,
+  type SlideSizeInfo,
   setZOrder as setZOrderOp,
   slideHeading,
   type RevealOptions,
@@ -118,7 +123,14 @@ import {
   type RevealAssetStatus,
   type ZOrderOp,
 } from '@slidesmith/deck-core';
-import { ApiError, NetworkError, type Api, type DeckStatus, type Health } from '../api';
+import {
+  ApiError,
+  NetworkError,
+  type Api,
+  type DeckStatus,
+  type Health,
+  type LibStatus,
+} from '../api';
 import { mergeHint } from './merge-hint';
 import { isPdfFile, isTiffFile, isTiffSrc, pngName, tiffToPng } from '../image-import';
 
@@ -175,6 +187,12 @@ export interface SessionSnapshot {
   plugins: PluginStatus;
   /** Deck-wide reveal.js options from the init script (Setup tab). */
   revealOptions: RevealOptions;
+  /** The slide canvas from the init script (Setup → Slide size). */
+  slideSize: SlideSizeInfo;
+  /** The deck's lib/ against slidesmith's bundled files (null until checked). */
+  libStatus: LibStatus | null;
+  /** Undoing/redoing a lib/ update failed. */
+  libError: string | null;
   /** Bumped whenever the deck DOM changes. */
   revision: number;
 }
@@ -236,6 +254,9 @@ export class DeckSession {
     hasCustomCssLink: false,
     plugins: { highlight: false, math: false, notes: false, svgAnim: false },
     revealOptions: { ok: false, reason: 'No deck loaded.' },
+    slideSize: { ok: false, reason: 'No deck loaded.', size: null },
+    libStatus: null,
+    libError: null,
     revision: 0,
   };
 
@@ -315,6 +336,7 @@ export class DeckSession {
         ? pluginStatus(doc)
         : { highlight: false, math: false, notes: false, svgAnim: false },
       revealOptions: doc ? getRevealOptions(doc) : { ok: false, reason: 'No deck loaded.' },
+      slideSize: doc ? getSlideSize(doc) : { ok: false, reason: 'No deck loaded.', size: null },
       revision: this.snapshot.revision + 1,
       ...extra,
     });
@@ -355,10 +377,64 @@ export class DeckSession {
       currentPath: first?.path ?? [0],
     });
     this.emit({ kind: 'rebuild' });
+    void this.refreshLib();
   }
 
-  async create(title: string): Promise<void> {
-    const source = await this.api.create(title);
+  // ---- lib/ ----
+
+  /** Compare the deck's lib/ with slidesmith's bundled files (banner, Setup). */
+  async refreshLib(): Promise<void> {
+    try {
+      this.update({ libStatus: await this.api.libStatus() });
+    } catch {
+      // not essential: the banner just doesn't show
+    }
+  }
+
+  /**
+   * Update lib/: missing and outdated slidesmith files plus the edited/different ones in
+   * `replace`. One undo step (the server keeps the old files). Returns the number of files.
+   */
+  async updateLib(replace: string[]): Promise<number> {
+    if (this.blocked()) return 0;
+    const { updateId, changed } = await this.api.updateLib(replace);
+    if (updateId) {
+      this.history.push({
+        kind: 'lib',
+        updateId,
+        before: `lib:${updateId}:before`,
+        after: `lib:${updateId}:after`,
+        label: 'Update lib/',
+      });
+      this.update({ libError: null });
+      this.refresh();
+      this.emit({ kind: 'rebuild' });
+    }
+    await this.refreshLib();
+    return changed;
+  }
+
+  dismissLibError() {
+    this.update({ libError: null });
+  }
+
+  private async applyLibEntry(updateId: string, state: 'before' | 'after') {
+    try {
+      await this.api.restoreLib(updateId, state);
+      this.update({ libError: null });
+      this.emit({ kind: 'rebuild' });
+    } catch (err) {
+      // Put the entry back where it was (undo failed: still undoable).
+      if (state === 'before') this.history.redo();
+      else this.history.undo();
+      this.refresh();
+      this.update({ libError: err instanceof Error ? err.message : String(err) });
+    }
+    await this.refreshLib();
+  }
+
+  async create(title: string, size?: SlideSize): Promise<void> {
+    const source = await this.api.create(title, size);
     const deckStatus = await this.api.deck();
     this.update({ deckStatus });
     this.open(source.html, source.version);
@@ -1297,6 +1373,7 @@ export class DeckSession {
     const trial = enablePluginsOp(doc.cloneNode(true) as Document, ids);
     if (!trial.ok) return { reason: trial.reason, manual: trial.manual };
     await this.api.ensureLib();
+    void this.refreshLib();
     let failure: { reason: string; manual: string } | null = null;
     const label =
       ids?.length === 1 && ids[0] === 'svgAnim'
@@ -1387,7 +1464,8 @@ export class DeckSession {
   ): Promise<string> {
     const section = getSlideAt(this.requireDoc(), path);
     if (!section) throw new Error('The slide no longer exists.');
-    const copy = slideToTemplate(section, options);
+    const size = getSlideSize(this.requireDoc());
+    const copy = slideToTemplate(section, { ...options, canvas: size.ok ? size : undefined });
     for (const img of templateImages(copy)) {
       const src = img.getAttribute('src')!;
       const url = new URL(src, new URL('/deck/', window.location.href));
@@ -1404,6 +1482,24 @@ export class DeckSession {
   /** Switch the reveal.js theme (one undo step; the preview is rebuilt). */
   setTheme(name: string) {
     this.editDocument('Change theme', (doc) => setThemeOp(doc, name));
+  }
+
+  /** Slides with positioned elements (scaled when the slide size changes). */
+  positionedSlideCount(): number {
+    return this.doc ? countPositionedSlides(this.doc) : 0;
+  }
+
+  /**
+   * Change the slide size; positioned content on every slide is scaled (one undo step, the
+   * preview is rebuilt). Returns the reason when the deck's init script can't be changed.
+   */
+  setSlideSize(size: SlideSize): string | null {
+    let reason: string | null = null;
+    this.editDocument('Change slide size', (doc) => {
+      const r = setSlideSizeOp(doc, size);
+      if (!r.ok) reason = r.reason;
+    });
+    return reason;
   }
 
   /** Add the `theme/custom.css` link to the deck (one undo step). */
@@ -1492,6 +1588,7 @@ export class DeckSession {
   async adoptBundledReveal(): Promise<string[]> {
     const doc = this.requireDoc();
     await this.api.ensureLib();
+    void this.refreshLib();
     const before = serializeDeck(doc);
     const skipped = rewriteRevealAssets(findRevealAssets(doc), BUNDLED_REVEAL_DIR);
     const after = serializeDeck(doc);
@@ -1515,6 +1612,12 @@ export class DeckSession {
   }
 
   private applyEntry(entry: HistoryEntry, state: 'before' | 'after') {
+    if (entry.kind === 'lib') {
+      // Files, not the document: nothing to save.
+      this.refresh();
+      void this.applyLibEntry(entry.updateId, state);
+      return;
+    }
     const doc = this.requireDoc();
     const result = applyHistoryEntry(doc, entry, state);
     if (result.kind === 'document') {

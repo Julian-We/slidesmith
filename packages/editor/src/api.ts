@@ -6,6 +6,19 @@ export interface DeckStatus {
   writable: boolean;
 }
 
+export type LibFileStatus = 'missing' | 'current' | 'outdated' | 'edited' | 'different';
+
+/** The deck's `lib/` compared with the files bundled with slidesmith (`GET /api/deck/lib`). */
+export interface LibStatus {
+  bundled: Record<string, string>;
+  /** Versions recorded in the deck's lib/versions.json (null: none). */
+  deck: Record<string, string> | null;
+  /** Bundled files that aren't current in the deck (paths relative to lib/). */
+  files: { path: string; status: Exclude<LibFileStatus, 'current'> }[];
+  counts: Record<LibFileStatus, number>;
+  fingerprint: string;
+}
+
 export interface Health {
   ok: boolean;
   version: string;
@@ -92,9 +105,23 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ html, baseVersion, force }),
     }),
-  create: (title: string) =>
-    request<DeckSource>('/api/deck/create', { method: 'POST', body: JSON.stringify({ title }) }),
+  create: (title: string, size?: { width: number; height: number }) =>
+    request<DeckSource>('/api/deck/create', {
+      method: 'POST',
+      body: JSON.stringify({ title, ...(size ? { size } : {}) }),
+    }),
   ensureLib: () => request<{ copied: number }>('/api/deck/lib', { method: 'POST' }),
+  libStatus: () => request<LibStatus>('/api/deck/lib'),
+  updateLib: (replace: string[]) =>
+    request<{ updateId: string | null; changed: number }>('/api/deck/lib/update', {
+      method: 'POST',
+      body: JSON.stringify({ replace }),
+    }),
+  restoreLib: (updateId: string, state: 'before' | 'after') =>
+    request<{ restored: number }>('/api/deck/lib/restore', {
+      method: 'POST',
+      body: JSON.stringify({ updateId, state }),
+    }),
   version: () => request<{ version: string | null }>('/api/deck/version'),
   customCss: () => request<{ css: string | null; version: string | null }>('/api/deck/custom-css'),
   saveCustomCss: (css: string, baseVersion: string | null, force = false) =>

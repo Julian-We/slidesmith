@@ -87,6 +87,22 @@ export {
   type SlideNumberStyle,
 } from './custom-css';
 export {
+  countPositionedSlides,
+  getSlideSize,
+  isValidSlideSize,
+  presetOf,
+  REVEAL_DEFAULT_SIZE,
+  scaleDeckLayout,
+  scaleSlideLayout,
+  setSlideSize,
+  SLIDE_SIZE_MAX,
+  SLIDE_SIZE_MIN,
+  SLIDE_SIZE_PRESETS,
+  type SlideSize,
+  type SlideSizeInfo,
+  type SlideSizePreset,
+} from './slide-size';
+export {
   getRevealOptions,
   setRevealOption,
   REVEAL_OPTIONS,
@@ -146,6 +162,8 @@ export {
   PLACEHOLDER_ATTR,
   IMAGE_PLACEHOLDER_ATTR,
   TEMPLATE_NAME_ATTR,
+  TEMPLATE_SIZE_ATTR,
+  templateSize,
   ASSET_NAME_ATTR,
   type ParsedTemplate,
 } from './templates';

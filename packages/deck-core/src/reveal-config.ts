@@ -100,6 +100,33 @@ export function setRevealOption(
   name: RevealOptionName,
   value: RevealOptionValue,
 ): { ok: true; changed: boolean } | { ok: false; reason: string } {
+  return setInitOption(doc, name, value);
+}
+
+/**
+ * One option of the init script: `value` is its literal value, undefined when it isn't set;
+ * `literal: false` when it is set to something else (a variable, an expression).
+ */
+export function readInitOption(
+  doc: Document,
+  name: string,
+):
+  | { ok: true; value: RevealOptionValue | undefined; literal: boolean }
+  | { ok: false; reason: string } {
+  const found = findInitCall(doc);
+  if (!found.ok) return { ok: false, reason: found.reason };
+  const prop = found.init.config ? findProperty(found.init.config, name) : null;
+  if (!prop) return { ok: true, value: undefined, literal: true };
+  const v = literalValue(prop.value as AnyNode);
+  return { ok: true, value: v, literal: v !== undefined };
+}
+
+/** Set any option of the init script as text (see {@link setRevealOption}). */
+export function setInitOption(
+  doc: Document,
+  name: string,
+  value: RevealOptionValue,
+): { ok: true; changed: boolean } | { ok: false; reason: string } {
   const found = findInitCall(doc);
   if (!found.ok) return found;
   const { init } = found;

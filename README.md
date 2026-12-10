@@ -81,10 +81,13 @@ The sidebar on the right (toggle: "Inspector" in the toolbar) has five tabs:
   and the slide's transition. "▶ Play slide" plays all steps of the slide.
 - **Layers**: the slide's elements from front to back. Click one to select it; drag or use the
   arrows to change what is drawn on top. With an SVG selected, its named groups are listed below.
-- **Setup**: deck-wide slide numbers, navigation arrows, progress bar and default transition
-  (written into your `Reveal.initialize({...})` call), and the current slide's background
-  colour or image. "Number style: Plain" shows the slide number in the theme's colours; it is a
-  marked block in `theme/custom.css` that you can adjust in the Custom CSS editor.
+- **Setup**: the slide size (16:9, 16:10, 4:3, A4 landscape, 1:1, portrait 9:16 or custom;
+  also chosen when you create a deck; changing it scales positioned elements, pictures and
+  shapes keep their proportions, text sizes stay), deck-wide slide numbers, navigation arrows,
+  progress bar and default transition (written into your `Reveal.initialize({...})` call), and
+  the current slide's background colour or image. "Number style: Plain" shows the slide number in
+  the theme's colours; it is a marked block in `theme/custom.css` that you can adjust in the
+  Custom CSS editor.
 - **✨ AI**: change the current slide or write a new one after it from an instruction (see "AI
   features" below).
 
@@ -144,7 +147,8 @@ exactly one `<section>`:
 - `data-template-name`: the name in the picker (default: the file name).
 - `data-placeholder="Prompt"` on an empty text element: the prompt shown in the editor.
 - `data-ss-image-placeholder="Label"` on an empty, positioned `<div>`: an image box.
-- Positions are canvas pixels on 1920×1080 and are scaled for decks of another size.
+- Positions are canvas pixels on 1920×1080, or on the size in `data-template-size="1440x1080"`
+  (written when you save a slide from a deck of another size), and are scaled to the deck.
 - Images can be data URIs (`data-asset-name="logo.png"` sets the file name in `assets/`).
 - Scripts, `on…` attributes and `javascript:` URLs are removed. A file without exactly one
   `<section>` shows up greyed out in the picker, with the reason.
@@ -331,9 +335,12 @@ ignores all of it:
   and `data-id` / `data-auto-animate` for auto-animate.
 - One `<script type="application/json" class="ss-anim">` block per slide with SVG animations,
   played by `lib/svg-anim/svg-anim.js`.
-- `lib/` with the pinned reveal.js, KaTeX and svg-anim files (copied once; existing files are
-  never overwritten), `assets/` for pictures, and `theme/custom.css`, in which slidesmith only
-  edits its own marked blocks (`/* slidesmith: … */`).
+- `lib/` with the pinned reveal.js, KaTeX and svg-anim files, and `lib/versions.json`, which
+  records what slidesmith copied. When a newer slidesmith brings newer files, a banner offers
+  **Update lib/…**; nothing changes until you click it, files you edited by hand are kept unless
+  you tick them, and Undo restores the old files while the editor is open.
+- `assets/` for pictures, and `theme/custom.css`, in which slidesmith only edits its own marked
+  blocks (`/* slidesmith: … */`).
 - Inline `style` positions (`position: absolute; left/top/width…`) for things you moved.
 
 Markup it doesn't know (custom elements, attributes, classes, scripts) is kept as it is.
@@ -374,6 +381,9 @@ Markup it doesn't know (custom elements, attributes, classes, scripts) is kept a
 - **AI**: without a token the ✨ AI tab shows the setup steps. "Usage limit" messages come from
   your Claude plan and say when it resets.
 - **Export warnings**: see "Export" above; they list what can't be included.
+- **"lib/ has older slidesmith files"**: slidesmith was updated since the deck was made. Update
+  to get fixes in the deck's runtime (e.g. SVG animations in PDFs); Setup → "Deck files (lib/)"
+  shows the status any time.
 - **More detail**: `SLIDESMITH_LOG=debug slidesmith <folder>` logs every request in the terminal.
 
 ## Development

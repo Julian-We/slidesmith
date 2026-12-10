@@ -9,6 +9,8 @@ export interface StarterDeckOptions {
   title: string;
   /** Built-in reveal.js theme name (file `lib/reveal/theme/<theme>.css`). */
   theme?: string;
+  /** Slide canvas (default 1920×1080). */
+  size?: { width: number; height: number };
 }
 
 export const DEFAULT_THEME = 'white';
@@ -23,9 +25,16 @@ export function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function createStarterDeck({ title, theme = DEFAULT_THEME }: StarterDeckOptions): string {
+export function createStarterDeck({
+  title,
+  theme = DEFAULT_THEME,
+  size = { width: CANVAS_WIDTH, height: CANVAS_HEIGHT },
+}: StarterDeckOptions): string {
   const t = escapeHtml(title.trim() || 'Untitled');
   if (!/^[a-z0-9-]+$/.test(theme)) throw new Error(`Invalid theme name: ${theme}`);
+  const width = Math.round(size.width);
+  const height = Math.round(size.height);
+  if (!(width > 0 && height > 0)) throw new Error('Invalid slide size');
   return `<!DOCTYPE html>
 <html lang="en">
   <head>
@@ -63,8 +72,8 @@ export function createStarterDeck({ title, theme = DEFAULT_THEME }: StarterDeckO
     <script>
       Reveal.initialize({
         hash: true,
-        width: ${CANVAS_WIDTH},
-        height: ${CANVAS_HEIGHT},
+        width: ${width},
+        height: ${height},
         center: false,
         katex: { local: 'lib/katex' },
         plugins: [RevealHighlight, RevealMath.KaTeX, RevealNotes, SlidesmithSvgAnim],
@@ -79,7 +88,7 @@ export function createStarterDeck({ title, theme = DEFAULT_THEME }: StarterDeckO
 export const STARTER_CUSTOM_CSS = `/* Custom styles for this deck. slidesmith only adds or removes the blocks marked
    "slidesmith:" (Setup tab) and leaves everything else as it is. */
 
-/* reveal.js themes are sized for a 960×700 canvas; this deck uses 1920×1080. */
+/* reveal.js themes are sized for a 960×700 canvas; slidesmith decks have a short side of 1080 px. */
 :root {
   --r-main-font-size: 64px;
 }

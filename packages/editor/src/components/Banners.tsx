@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { PreviewState } from '../preview/PreviewController';
 import type { DeckSession, SessionSnapshot } from '../session/DeckSession';
 import { downloadBlob } from '../export/run-export';
+import { LibBanner } from './LibUpdate';
 
 function keepKey(hostPath: string) {
   return `slidesmith:keep-external-reveal:${hostPath}`;
@@ -21,9 +22,18 @@ interface Props {
   preview: PreviewState;
   uploadError?: string | null;
   onDismissUploadError?: () => void;
+  /** Open the lib/ update dialog. */
+  onOpenLibUpdate?: () => void;
 }
 
-export function Banners({ session, snap, preview, uploadError, onDismissUploadError }: Props) {
+export function Banners({
+  session,
+  snap,
+  preview,
+  uploadError,
+  onDismissUploadError,
+  onOpenLibUpdate,
+}: Props) {
   const hostPath = snap.deckStatus?.hostPath ?? '';
   const [keepExternal, setKeepExternal] = useState(() => readKeep(hostPath));
   const [skipped, setSkipped] = useState<string[]>([]);
@@ -113,6 +123,23 @@ export function Banners({ session, snap, preview, uploadError, onDismissUploadEr
           </button>
           <button type="button" onClick={keep}>
             Keep as is
+          </button>
+        </div>
+      )}
+      {snap.connection === 'ok' && (
+        <LibBanner
+          key={hostPath}
+          status={snap.libStatus}
+          hostPath={hostPath}
+          readOnly={snap.readOnly}
+          onOpen={() => onOpenLibUpdate?.()}
+        />
+      )}
+      {snap.libError && (
+        <div className="banner error" role="alert" data-testid="lib-error">
+          <span>{snap.libError}</span>
+          <button type="button" onClick={() => session.dismissLibError()}>
+            Dismiss
           </button>
         </div>
       )}

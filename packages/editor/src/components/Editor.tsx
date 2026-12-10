@@ -1,4 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import {
   formatSlide,
   getSlideAt,
@@ -33,6 +42,8 @@ import { Toolbar, type Panel } from './Toolbar';
 import { IMAGE_ACCEPT, isImportableImage } from '../image-import';
 import { PdfPageDialog } from './PdfPageDialog';
 import { ExportDialog } from './ExportDialog';
+import { LibUpdateDialog } from './LibUpdate';
+import { SlideSizeDialog } from './SlideSizeDialog';
 import { exportBaseName, type ExportKind } from '../export/run-export';
 
 const HtmlEditor = lazy(() => import('./HtmlEditor'));
@@ -80,6 +91,15 @@ const NO_SELECTION: SelectionInfo = {
   fragment: { effect: null, isList: false, oneByOne: false },
 };
 
+/** CSS variables that give the preview frame the deck's slide ratio (16:9 when unknown). */
+function slideRatioStyle(size: SessionSnapshot['slideSize']): CSSProperties {
+  const { width, height } = size.ok ? size : { width: 1920, height: 1080 };
+  return {
+    '--ss-slide-ratio': String(width / height),
+    '--ss-slide-aspect': `${width} / ${height}`,
+  } as CSSProperties;
+}
+
 export function Editor({ session, snap: realSnap }: Props) {
   // While an AI suggestion is shown, or the server is gone, the deck is locked: the UI behaves
   // as read-only.
@@ -96,6 +116,8 @@ export function Editor({ session, snap: realSnap }: Props) {
   useEffect(() => void ai.checkStatus(), [ai]);
   const [preview, setPreview] = useState<PreviewState>({ kind: 'loading' });
   const [thumbnails, setThumbnails] = useState<SlideThumbnails | null>(null);
+  const [libDialog, setLibDialog] = useState(false);
+  const [sizeDialog, setSizeDialog] = useState(false);
   const [selection, setSelection] = useState<SelectionInfo>(NO_SELECTION);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(storedInspectorOpen);
@@ -413,6 +435,7 @@ export function Editor({ session, snap: realSnap }: Props) {
           preview={preview}
           uploadError={uploadError}
           onDismissUploadError={() => setUploadError(null)}
+          onOpenLibUpdate={() => setLibDialog(true)}
         />
         <input
           ref={placeholderInput}
@@ -462,7 +485,12 @@ export function Editor({ session, snap: realSnap }: Props) {
                 if (files.length) addImages(files);
               }}
             >
-              <iframe ref={iframeRef} title="Slide preview" className="preview-frame" />
+              <iframe
+                ref={iframeRef}
+                title="Slide preview"
+                className="preview-frame"
+                style={slideRatioStyle(snap.slideSize)}
+              />
               {preview.kind === 'loading' && <div className="stage-overlay">Loading preview…</div>}
             </div>
             <NotesPane
@@ -508,6 +536,8 @@ export function Editor({ session, snap: realSnap }: Props) {
               onShowStep={showStep}
               onError={setUploadError}
               onCustomCssSaved={customCssSaved}
+              onOpenLibUpdate={() => setLibDialog(true)}
+              onOpenSlideSize={() => setSizeDialog(true)}
               onHide={() => showInspector(false)}
               anim={animActions}
               onHighlightLayer={highlightLayer}
@@ -566,6 +596,11 @@ export function Editor({ session, snap: realSnap }: Props) {
           <TemplatePicker
             doc={session.doc}
             revealExternal={snap.revealStatus === 'external'}
+            canvas={
+              snap.slideSize.ok
+                ? { width: snap.slideSize.width, height: snap.slideSize.height }
+                : { width: 1920, height: 1080 }
+            }
             title={'below' in picker ? 'New vertical slide' : 'New slide'}
             readOnly={snap.readOnly}
             onClose={() => setPicker(null)}
@@ -589,6 +624,20 @@ export function Editor({ session, snap: realSnap }: Props) {
             })()}
             onClose={() => setSaveTemplate(null)}
             onSaved={() => setSaveTemplate(null)}
+          />
+        )}
+        {sizeDialog && snap.slideSize.ok && (
+          <SlideSizeDialog
+            session={session}
+            current={snap.slideSize}
+            onClose={() => setSizeDialog(false)}
+          />
+        )}
+        {libDialog && snap.libStatus && (
+          <LibUpdateDialog
+            session={session}
+            status={snap.libStatus}
+            onClose={() => setLibDialog(false)}
           />
         )}
         {exporting && (

@@ -177,6 +177,31 @@ describe('deck creation', () => {
     expect(readFileSync(join(dir, 'theme/custom.css'), 'utf8')).toContain('--r-main-font-size');
   });
 
+  it('creates a deck at another slide size; refuses invalid sizes', async () => {
+    const dir = tempDir();
+    const app = await appFor(dir);
+    for (const size of [
+      { width: 100, height: 1080 },
+      { width: 1440.5, height: 1080 },
+      { width: 1440 },
+    ]) {
+      const bad = await app.inject({
+        method: 'POST',
+        url: '/api/deck/create',
+        ...json({ title: 'x', size }),
+      });
+      expect(bad.statusCode).toBe(400);
+    }
+    expect(existsSync(join(dir, 'index.html'))).toBe(false);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/deck/create',
+      ...json({ title: 'x', size: { width: 1440, height: 1080 } }),
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().html).toContain('width: 1440,');
+  });
+
   it('refuses to overwrite an existing index.html', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'index.html'), 'mine');

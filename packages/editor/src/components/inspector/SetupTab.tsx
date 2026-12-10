@@ -7,8 +7,11 @@ import {
   type RevealOptionName,
   type RevealOptionValue,
   type RevealOptions,
+  type SlideSizeInfo,
 } from '@slidesmith/deck-core';
-import { api, ApiError } from '../../api';
+import { api, ApiError, type LibStatus } from '../../api';
+import { LibSetup } from '../LibUpdate';
+import { SlideSizeRow } from '../SlideSizeDialog';
 import type { DeckSession } from '../../session/DeckSession';
 import { CheckField, Group, SelectField, effectLabel } from './fields';
 
@@ -26,6 +29,10 @@ interface Props {
   onError: (message: string) => void;
   /** `theme/custom.css` was written: reload it in the preview. */
   onCustomCssSaved: () => void;
+  libStatus: LibStatus | null;
+  onOpenLibUpdate: () => void;
+  slideSize: SlideSizeInfo;
+  onOpenSlideSize: () => void;
 }
 
 const SLIDE_NUMBER_FORMATS = [
@@ -350,10 +357,22 @@ export function SetupTab(props: Props) {
   return (
     <>
       <Group title="Deck">
+        <SlideSizeRow
+          info={props.slideSize}
+          readOnly={props.readOnly}
+          onChange={props.onOpenSlideSize}
+        />
         <DeckSettings {...props} />
       </Group>
       <Group title="This slide">
         <SlideSettings {...props} />
+      </Group>
+      <Group title="Deck files (lib/)">
+        <LibSetup
+          status={props.libStatus}
+          readOnly={props.readOnly}
+          onOpen={props.onOpenLibUpdate}
+        />
       </Group>
     </>
   );

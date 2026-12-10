@@ -56,8 +56,13 @@ export function deckStylesHtml(
   return parts.join('\n');
 }
 
-export function thumbnailSrcdoc(stylesHtml: string, sectionHtml: string, scale: number): string {
-  const { width, height } = THUMB_CANVAS;
+export function thumbnailSrcdoc(
+  stylesHtml: string,
+  sectionHtml: string,
+  scale: number,
+  canvas: { width: number; height: number } = THUMB_CANVAS,
+): string {
+  const { width, height } = canvas;
   return `<!DOCTYPE html><html><head><base href="/deck/">${stylesHtml}<style>
 html { overflow: hidden; }
 body.reveal-viewport {

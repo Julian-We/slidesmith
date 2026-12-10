@@ -5,6 +5,8 @@
  * - `slides`: the slide structure changed (HTML editor adding slides): inner HTML of `.slides`.
  * - `document`: anything outside the slides changed (e.g. switching to the bundled reveal.js):
  *   the whole serialized document.
+ * - `lib`: files in the deck's `lib/` were updated; the server restores them (`updateId`), the
+ *   document is not touched. `before`/`after` are markers.
  */
 import { getSlidesContainer } from './deck';
 import { getSlideAt } from './slides';
@@ -12,7 +14,8 @@ import { getSlideAt } from './slides';
 export type HistoryEntry =
   | { kind: 'slide'; path: number[]; before: string; after: string; label: string }
   | { kind: 'slides'; before: string; after: string; label: string }
-  | { kind: 'document'; before: string; after: string; label: string };
+  | { kind: 'document'; before: string; after: string; label: string }
+  | { kind: 'lib'; updateId: string; before: string; after: string; label: string };
 
 export interface PushOptions {
   /**
@@ -44,6 +47,7 @@ export class History {
       this.lastMerge?.key === opts.mergeKey &&
       now - this.lastMerge.at <= this.mergeWindowMs &&
       top.kind === entry.kind &&
+      top.kind !== 'lib' &&
       (top.kind !== 'slide' ||
         (entry.kind === 'slide' && top.path.join('.') === entry.path.join('.'))) &&
       top.after === entry.before
@@ -99,7 +103,10 @@ export class History {
 }
 
 export type ApplyResult =
-  { kind: 'slide'; section: Element } | { kind: 'slides' } | { kind: 'document'; html: string };
+  | { kind: 'slide'; section: Element }
+  | { kind: 'slides' }
+  | { kind: 'document'; html: string }
+  | { kind: 'lib'; updateId: string; state: 'before' | 'after' };
 
 /**
  * Put `doc` into the entry's `before` (undo) or `after` (redo) state. For `document` entries the
@@ -126,5 +133,7 @@ export function applyHistoryEntry(
     }
     case 'document':
       return { kind: 'document', html };
+    case 'lib':
+      return { kind: 'lib', updateId: entry.updateId, state };
   }
 }

@@ -155,3 +155,29 @@ describe('History merging', () => {
     expect(h.canUndo).toBe(false);
   });
 });
+
+describe('lib entries', () => {
+  it('undo/redo without touching the document, never merged', () => {
+    const doc = deck('<section><h1>A</h1></section>');
+    const html = doc.documentElement.outerHTML;
+    const h = new History();
+    const entry = (id: string) => ({
+      kind: 'lib' as const,
+      updateId: id,
+      before: `lib:${id}:before`,
+      after: `lib:${id}:after`,
+      label: 'Update lib/',
+    });
+    h.push(entry('a'), { mergeKey: 'x' });
+    h.push(entry('b'), { mergeKey: 'x' });
+    const top = h.undo()!;
+    expect(top.kind === 'lib' && top.updateId).toBe('b');
+    expect(applyHistoryEntry(doc, top, 'before')).toEqual({
+      kind: 'lib',
+      updateId: 'b',
+      state: 'before',
+    });
+    expect(doc.documentElement.outerHTML).toBe(html);
+    expect(h.canUndo).toBe(true);
+  });
+});
