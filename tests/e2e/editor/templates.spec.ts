@@ -102,7 +102,9 @@ test('the picker shows the built-ins in the deck theme; keyboard picks; one undo
 
   // The picker remembers the template used last.
   await page.getByRole('button', { name: '+ Slide' }).click();
-  await expect(picker(page).getByRole('button', { name: 'Section header' })).toBeFocused();
+  await expect(
+    picker(page).getByRole('button', { name: 'Section header', exact: true }),
+  ).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(picker(page)).toHaveCount(0);
 

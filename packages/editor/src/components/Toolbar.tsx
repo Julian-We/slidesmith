@@ -14,7 +14,7 @@ const SAVE_LABELS: Record<SaveState, string> = {
   conflict: 'Not saved (conflict)',
 };
 
-export type Panel = 'html' | 'css' | 'code';
+export type Panel = 'html' | 'css' | 'code' | 'theme';
 
 interface Props {
   snap: SessionSnapshot;
@@ -34,6 +34,8 @@ interface Props {
   onCancelShape: () => void;
   onPresent: () => void;
   onExport: (kind: ExportKind) => void;
+  /** Template mode only. */
+  onImagePlaceholder: () => void;
 }
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -41,6 +43,8 @@ const mod = isMac ? '⌘' : 'Ctrl+';
 
 export function Toolbar(props: Props) {
   const { snap, panel } = props;
+  /** Template mode: deck-wide things (theme, CSS, export, present) are the deck's, not here. */
+  const tm = snap.template !== null;
   const fileInput = useRef<HTMLInputElement>(null);
   return (
     <header className="topbar">
@@ -99,6 +103,16 @@ export function Toolbar(props: Props) {
           if (files.length) props.onImages(files);
         }}
       />
+      {tm && (
+        <button
+          type="button"
+          onClick={props.onImagePlaceholder}
+          disabled={snap.readOnly}
+          title="An empty picture box: double-click it in a slide made from this template to add a picture"
+        >
+          Image placeholder
+        </button>
+      )}
       <button
         type="button"
         onClick={props.onCode}
@@ -116,32 +130,44 @@ export function Toolbar(props: Props) {
         Math
       </button>
       <span className="divider" />
-      <label className="theme-field" title="reveal.js theme (undoable)">
-        <span>Theme</span>
-        <select
-          value={snap.theme ?? ''}
-          disabled={snap.readOnly}
-          onChange={(e) => e.target.value && props.onTheme(e.target.value)}
-        >
-          {snap.theme === null && (
-            <option value="" disabled>
-              (other)
-            </option>
-          )}
-          {REVEAL_THEMES.map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </select>
-      </label>
-      <button
-        type="button"
-        onClick={() => props.onTogglePanel('css')}
-        aria-pressed={panel === 'css'}
-      >
-        Custom CSS
-      </button>
+      {!tm && (
+        <>
+          <label className="theme-field" title="reveal.js theme (undoable)">
+            <span>Theme</span>
+            <select
+              value={snap.theme ?? ''}
+              disabled={snap.readOnly}
+              onChange={(e) => e.target.value && props.onTheme(e.target.value)}
+            >
+              {snap.theme === null && (
+                <option value="" disabled>
+                  (other)
+                </option>
+              )}
+              {REVEAL_THEMES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={() => props.onTogglePanel('theme')}
+            aria-pressed={panel === 'theme'}
+            title="Design the theme: colours, fonts, text sizes, background"
+          >
+            Design…
+          </button>
+          <button
+            type="button"
+            onClick={() => props.onTogglePanel('css')}
+            aria-pressed={panel === 'css'}
+          >
+            Custom CSS
+          </button>
+        </>
+      )}
       <span className="divider" />
       <button
         type="button"
@@ -158,19 +184,23 @@ export function Toolbar(props: Props) {
       >
         Inspector
       </button>
-      <ExportMenu onExport={props.onExport} />
-      <button
-        type="button"
-        className="primary"
-        onClick={props.onPresent}
-        title={
-          snap.plugins.notes
-            ? 'Present from this slide (press S for the speaker view)'
-            : 'Present from this slide'
-        }
-      >
-        Present
-      </button>
+      {!tm && (
+        <>
+          <ExportMenu onExport={props.onExport} />
+          <button
+            type="button"
+            className="primary"
+            onClick={props.onPresent}
+            title={
+              snap.plugins.notes
+                ? 'Present from this slide (press S for the speaker view)'
+                : 'Present from this slide'
+            }
+          >
+            Present
+          </button>
+        </>
+      )}
     </header>
   );
 }

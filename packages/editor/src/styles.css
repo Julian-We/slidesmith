@@ -1552,3 +1552,100 @@ button.link.small {
 .size-fields input {
   width: 90px;
 }
+
+/* ---- Phase 8b-5a: theme designer ---- */
+.theme-panel {
+  font-size: 13px;
+}
+.theme-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 2px;
+}
+.theme-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.theme-row > .num-field,
+.theme-row > .paint-text {
+  flex: 1;
+  min-width: 0;
+}
+.theme-reset {
+  padding: 2px 6px;
+  line-height: 1.2;
+}
+.theme-color {
+  align-items: start;
+}
+.theme-color-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.swatch.current {
+  flex: none;
+  border: 1px solid var(--border);
+  cursor: default;
+}
+.theme-font {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.font-sample {
+  margin-left: calc(7.5em + 6px);
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.theme-file {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.theme-color .swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  align-items: center;
+}
+.theme-color .paint-text {
+  font-size: 12px;
+}
+
+/* ---- Phase 8b-5b: template mode ---- */
+.template-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--info-bg);
+}
+.template-bar .template-name input {
+  width: 16em;
+  font-weight: 600;
+}
+.tpl-edit {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 2px 8px;
+  font-size: 12px;
+  border-radius: 12px;
+}

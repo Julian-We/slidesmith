@@ -80,6 +80,7 @@ import {
   type Step,
   addCustomCssLink as addCustomCssLinkOp,
   ASSET_NAME_ATTR,
+  TEMPLATE_NAME_ATTR,
   fillImagePlaceholder as fillImagePlaceholderOp,
   findCustomCssLink,
   getTheme,
@@ -88,6 +89,19 @@ import {
   slideToTemplate,
   templateImages,
   applyHistoryEntry,
+  getCssBlock,
+  setCssBlock,
+  copyName,
+  createImagePlaceholder,
+  setTextPlaceholder,
+  templateDocument,
+  templateFileName,
+  templateFromSection,
+  designBundledFonts,
+  themeBlockText,
+  type BundledFont,
+  type CssBlockId,
+  type ThemeDesign,
   changeZOrder,
   deleteSlide as deleteSlideOp,
   duplicateElement,
@@ -193,8 +207,28 @@ export interface SessionSnapshot {
   libStatus: LibStatus | null;
   /** Undoing/redoing a lib/ update failed. */
   libError: string | null;
+  /** Bumped after slidesmith wrote `theme/custom.css` (theme designer, number style, undo). */
+  cssRevision: number;
+  /** Writing a slidesmith block into `theme/custom.css` (or undoing it) failed. */
+  cssError: string | null;
+  /** Template mode: the template being edited (the canvas shows only it), else null. */
+  template: TemplateEditState | null;
   /** Bumped whenever the deck DOM changes. */
   revision: number;
+}
+
+export interface TemplateEditState {
+  /** `user:<file>` of the template file being written. */
+  id: string;
+  name: string;
+}
+
+/** A template as the picker has it (parsed and sanitized). */
+export interface TemplateSource {
+  id: string;
+  name: string;
+  html: string;
+  source: 'builtin' | 'user';
 }
 
 export type SessionChange =
@@ -218,6 +252,20 @@ export const HEARTBEAT_MS = { ok: 5000, lost: 3000 };
 /** Images are inserted at most this share of the canvas. */
 const IMAGE_MAX_SHARE = 0.6;
 
+function brokenBlockMessage(block: CssBlockId): string {
+  return `The slidesmith ${block} block in theme/custom.css was edited by hand (its end marker is missing). Fix it in Custom CSS.`;
+}
+
+function cssErrorMessage(err: unknown): string {
+  if (err instanceof ApiError && err.status === 409) {
+    return 'theme/custom.css changed on disk meanwhile. Try again.';
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return message.startsWith('The slidesmith ')
+    ? message
+    : `Could not change theme/custom.css: ${message}`;
+}
+
 function leafPath(doc: Document, path: number[]): number[] {
   const el = getSlideAt(doc, path);
   return path.length === 1 && el && isStack(el) ? [path[0]!, 0] : path;
@@ -226,7 +274,16 @@ function leafPath(doc: Document, path: number[]): number[] {
 export class DeckSession {
   doc: Document | null = null;
   private version: string | null = null;
-  private readonly history = new History();
+  private history = new History();
+  /** The deck while a template is edited (template mode). */
+  private deckStash: {
+    doc: Document;
+    version: string | null;
+    history: History;
+    path: number[];
+  } | null = null;
+  /** Embedded images of the edited template: src → data URI (autosaves don't re-read them). */
+  private embeddedImages = new Map<string, string>();
   private readonly parser = new DOMParser();
   private listeners = new Set<() => void>();
   private changeListeners = new Set<(change: SessionChange) => void>();
@@ -257,6 +314,9 @@ export class DeckSession {
     slideSize: { ok: false, reason: 'No deck loaded.', size: null },
     libStatus: null,
     libError: null,
+    cssRevision: 0,
+    cssError: null,
+    template: null,
     revision: 0,
   };
 
@@ -396,7 +456,7 @@ export class DeckSession {
    * `replace`. One undo step (the server keeps the old files). Returns the number of files.
    */
   async updateLib(replace: string[]): Promise<number> {
-    if (this.blocked()) return 0;
+    if (this.blocked() || this.deckStash) return 0;
     const { updateId, changed } = await this.api.updateLib(replace);
     if (updateId) {
       this.history.push({
@@ -431,6 +491,107 @@ export class DeckSession {
       this.update({ libError: err instanceof Error ? err.message : String(err) });
     }
     await this.refreshLib();
+  }
+
+  // ---- slidesmith blocks in theme/custom.css ----
+
+  /** custom.css writes run one after another (each re-reads the file first). */
+  private cssQueue: Promise<unknown> = Promise.resolve();
+
+  private queueCss<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.cssQueue.then(task, task);
+    this.cssQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** The current text of a slidesmith block in custom.css ('' = none; null = no end marker). */
+  async readCssBlock(block: CssBlockId): Promise<{ css: string | null; text: string | null }> {
+    const { css } = await this.api.customCss();
+    return { css, text: getCssBlock(css, block) };
+  }
+
+  /**
+   * Replace a slidesmith block in `theme/custom.css` (`next` gets the block's current text and
+   * returns the new one, '' = remove). The file is re-read right before writing, so other edits
+   * survive. One undo step; consecutive calls with the same `mergeKey` merge. Returns whether the
+   * file changed; failures throw with a readable message (and set `cssError`).
+   */
+  updateCssBlock(
+    block: CssBlockId,
+    next: (current: string) => string,
+    label: string,
+    mergeKey?: string,
+  ): Promise<boolean> {
+    if (this.blocked() || this.deckStash) return Promise.resolve(false);
+    return this.queueCss(async () => {
+      try {
+        const { css, version } = await this.api.customCss();
+        const before = getCssBlock(css, block);
+        if (before === null) throw new Error(brokenBlockMessage(block));
+        const after = next(before);
+        if (after === before) return false;
+        const text = setCssBlock(css, block, after)!;
+        await this.api.saveCustomCss(text, version);
+        this.history.push(
+          { kind: 'css', block, before, after, label },
+          { mergeKey: mergeKey ?? mergeHint() },
+        );
+        this.refresh({ cssRevision: this.snapshot.cssRevision + 1, cssError: null });
+        return true;
+      } catch (err) {
+        const message = cssErrorMessage(err);
+        this.update({ cssError: message });
+        throw new Error(message, { cause: err });
+      }
+    });
+  }
+
+  /**
+   * Save the theme designer's design as the theme block of custom.css (bundled fonts it uses are
+   * copied into lib/fonts/ first). One undo step per `mergeKey` run.
+   */
+  async setThemeDesign(
+    design: ThemeDesign,
+    fonts: readonly BundledFont[],
+    mergeKey?: string,
+  ): Promise<boolean> {
+    if (this.blocked() || this.deckStash) return false;
+    try {
+      for (const id of designBundledFonts(design)) await this.api.addFont(id);
+    } catch (err) {
+      const message = `Could not copy the font into lib/fonts/: ${err instanceof Error ? err.message : String(err)}`;
+      this.update({ cssError: message });
+      throw new Error(message, { cause: err });
+    }
+    const changed = await this.updateCssBlock(
+      'theme',
+      () => themeBlockText(design, fonts),
+      'Theme',
+      mergeKey,
+    );
+    if (changed && !this.snapshot.hasCustomCssLink) this.addCustomCssLink();
+    return changed;
+  }
+
+  dismissCssError() {
+    this.update({ cssError: null });
+  }
+
+  private applyCssEntry(block: CssBlockId, text: string, state: 'before' | 'after') {
+    void this.queueCss(async () => {
+      try {
+        const { css, version } = await this.api.customCss();
+        const next = setCssBlock(css, block, text);
+        if (next === null) throw new Error(brokenBlockMessage(block));
+        if (next !== (css ?? '')) await this.api.saveCustomCss(next, version);
+        this.update({ cssRevision: this.snapshot.cssRevision + 1, cssError: null });
+      } catch (err) {
+        // Put the entry back where it was.
+        if (state === 'before') this.history.redo();
+        else this.history.undo();
+        this.refresh({ cssError: cssErrorMessage(err) });
+      }
+    });
   }
 
   async create(title: string, size?: SlideSize): Promise<void> {
@@ -504,7 +665,8 @@ export class DeckSession {
 
   /** The deck as it is in this tab (to download unsaved changes when saving is impossible). */
   currentHtml(): string | null {
-    return this.doc ? serializeDeck(this.doc) : null;
+    const doc = this.deckStash?.doc ?? this.doc;
+    return doc ? serializeDeck(doc) : null;
   }
 
   /** Lock/unlock editing while an AI suggestion is shown on the canvas. */
@@ -915,6 +1077,7 @@ export class DeckSession {
 
   /** Add an animation step; returns its id (null when nothing changed). */
   addAnimStep(section: Element, step: Omit<AnimStep, 'id'>): string | null {
+    if (this.deckStash) return null; // templates can't store SVG animation steps
     let id: string | null = null;
     const ok = this.editSlide(section, 'Add animation', () => {
       id = addAnimStepOp(section, step);
@@ -1286,6 +1449,7 @@ export class DeckSession {
 
   /** Insert an accepted AI slide after `section` (in its vertical stack, if it is in one). */
   insertAiSlide(section: Element, suggestion: Element): boolean {
+    if (this.deckStash) return false;
     const path = slidePath(section);
     if (!path) return false;
     const html = outerHtmlOf(suggestion);
@@ -1369,6 +1533,13 @@ export class DeckSession {
   ): Promise<{ reason: string; manual: string } | null> {
     const doc = this.requireDoc();
     if (this.snapshot.readOnly) return { reason: 'The deck folder is read-only.', manual: '' };
+    if (this.deckStash) {
+      return {
+        reason:
+          'Plugins are part of the deck. Click Done, enable them there, then edit the template again.',
+        manual: '',
+      };
+    }
     // Dry run on a copy first, so nothing is copied for a deck we can't edit.
     const trial = enablePluginsOp(doc.cloneNode(true) as Document, ids);
     if (!trial.ok) return { reason: trial.reason, manual: trial.manual };
@@ -1418,10 +1589,12 @@ export class DeckSession {
   }
 
   addSlide(after: number[], html?: string) {
+    if (this.deckStash) return false;
     return this.editStructure('Add slide', (doc) => insertSlideAfter(doc, after, html));
   }
 
   addVerticalSlide(below: number[], html?: string) {
+    if (this.deckStash) return false;
     return this.editStructure('Add vertical slide', (doc) => insertVerticalBelow(doc, below, html));
   }
 
@@ -1466,16 +1639,7 @@ export class DeckSession {
     if (!section) throw new Error('The slide no longer exists.');
     const size = getSlideSize(this.requireDoc());
     const copy = slideToTemplate(section, { ...options, canvas: size.ok ? size : undefined });
-    for (const img of templateImages(copy)) {
-      const src = img.getAttribute('src')!;
-      const url = new URL(src, new URL('/deck/', window.location.href));
-      if (url.origin !== window.location.origin) continue; // remote image: keep the URL
-      const res = await fetch(url);
-      if (!res.ok) continue;
-      const blob = await res.blob();
-      img.setAttribute('src', await blobToDataUri(blob));
-      img.setAttribute(ASSET_NAME_ATTR, decodeURIComponent(url.pathname.split('/').pop() ?? ''));
-    }
+    await this.embedImages(copy);
     return copy.outerHTML;
   }
 
@@ -1509,7 +1673,7 @@ export class DeckSession {
 
   private editDocument(label: string, mutate: (doc: Document) => void) {
     const doc = this.requireDoc();
-    if (this.blocked()) return;
+    if (this.blocked() || this.deckStash) return; // the head is the deck's (template mode)
     const before = serializeDeck(doc);
     mutate(doc);
     const after = serializeDeck(doc);
@@ -1552,14 +1716,17 @@ export class DeckSession {
   }
 
   duplicateSlide(path: number[]) {
+    if (this.deckStash) return false;
     return this.editStructure('Duplicate slide', (doc) => duplicateSlideOp(doc, path));
   }
 
   deleteSlide(path: number[]) {
+    if (this.deckStash) return false;
     return this.editStructure('Delete slide', (doc) => deleteSlideOp(doc, path));
   }
 
   moveSlide(from: number[], to: MoveTarget) {
+    if (this.deckStash) return false;
     return this.editStructure('Move slide', (doc) => moveSlideOp(doc, from, to));
   }
 
@@ -1574,6 +1741,7 @@ export class DeckSession {
     if (this.snapshot.readOnly) return 'The deck folder is read-only.';
     const result = parseSlidesEdit(html, doc);
     if (!result.ok) return result.error;
+    if (this.deckStash && result.sections.length !== 1) return 'A template has exactly one slide.';
     this.editStructure('Edit slide HTML', () => {
       section.replaceWith(...result.sections);
       return slidePath(result.sections[0]!) ?? path;
@@ -1586,6 +1754,7 @@ export class DeckSession {
    * files first). Undoable. Returns the URLs that have no bundled equivalent and were kept.
    */
   async adoptBundledReveal(): Promise<string[]> {
+    if (this.deckStash) return [];
     const doc = this.requireDoc();
     await this.api.ensureLib();
     void this.refreshLib();
@@ -1597,6 +1766,167 @@ export class DeckSession {
     this.emit({ kind: 'rebuild' });
     this.markDirty();
     return skipped.map((a) => a.url);
+  }
+
+  // ---- template mode ----
+
+  /** Editing a template (the deck is stashed): deck-only operations refuse. */
+  get inTemplateMode(): boolean {
+    return this.deckStash !== null;
+  }
+
+  private canvasOf(doc: Document): SlideSize {
+    const info = getSlideSize(doc);
+    return info.ok
+      ? { width: info.width, height: info.height }
+      : (info.size ?? { width: 1920, height: 1080 });
+  }
+
+  /**
+   * Edit a template on the canvas (template mode): the deck is saved and put aside, the canvas
+   * shows only the template in the deck's theme and size, with its own undo history; changes are
+   * saved to the template file. `copy`: edit a new user template copy (built-ins, New template)
+   * named `copyAs` or "‹name› (copy)" (not in `taken`).
+   */
+  async editTemplate(
+    t: TemplateSource,
+    opts: { copy?: boolean; copyAs?: string; taken?: readonly string[] } = {},
+  ): Promise<void> {
+    if (this.deckStash || this.blocked()) return;
+    await this.saveNow();
+    if (this.dirty || this.snapshot.saveState === 'conflict') {
+      throw new Error('The deck has unsaved changes. Resolve the save problem first.');
+    }
+    const deck = this.requireDoc();
+    let { id, name } = t;
+    if (opts.copy || t.source !== 'user') {
+      name = opts.copyAs ?? copyName(t.name, opts.taken ?? []);
+      const holder = deck.createElement('template');
+      holder.innerHTML = t.html;
+      const section = holder.content.querySelector('section');
+      if (!section) throw new Error('The template has no <section>.');
+      section.setAttribute(TEMPLATE_NAME_ATTR, name);
+      ({ id } = await this.api.saveTemplate(name, section.outerHTML, false));
+    }
+    const doc = templateDocument(deck, t.html, this.canvasOf(deck));
+    this.deckStash = {
+      doc: deck,
+      version: this.version,
+      history: this.history,
+      path: this.snapshot.currentPath,
+    };
+    this.doc = doc;
+    this.history = new History();
+    this.dirty = false;
+    this.embeddedImages.clear();
+    this.refresh({ template: { id, name }, currentPath: [0], saveState: 'saved', saveError: null });
+    this.emit({ kind: 'rebuild' });
+  }
+
+  /** Leave template mode (saving pending changes first): back to the deck and its history. */
+  async exitTemplate(): Promise<void> {
+    const stash = this.deckStash;
+    if (!stash) return;
+    await this.saveNow();
+    if (this.dirty) {
+      throw new Error(
+        `The template could not be saved${this.snapshot.saveError ? `: ${this.snapshot.saveError}` : '.'}`,
+      );
+    }
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.deckStash = null;
+    this.doc = stash.doc;
+    this.version = stash.version;
+    this.history = stash.history;
+    this.embeddedImages.clear();
+    this.refresh({ template: null, currentPath: stash.path, saveState: 'saved', saveError: null });
+    this.emit({ kind: 'rebuild' });
+    void this.checkExternalChange();
+  }
+
+  /**
+   * Rename the edited template: written under the new file name, the old file deleted. 'exists'
+   * when another template has that file name.
+   */
+  async renameTemplate(next: string): Promise<'ok' | 'exists' | 'invalid'> {
+    const t = this.snapshot.template;
+    const name = next.trim();
+    if (!t || !this.deckStash || !name) return 'invalid';
+    if (name === t.name) return 'ok';
+    await this.saveNow();
+    const run = (async () => {
+      const sameFile = `user:${templateFileName(name)}`.toLowerCase() === t.id.toLowerCase();
+      try {
+        const { id } = await this.api.saveTemplate(name, await this.templateHtml(name), sameFile);
+        if (!sameFile) await this.api.deleteTemplate(t.id).catch(() => undefined);
+        this.update({ template: { id, name } });
+        return 'ok' as const;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) return 'exists' as const;
+        throw err;
+      }
+    })();
+    // Autosaves wait for the rename (they would write the old file again).
+    this.saving = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    try {
+      return await run;
+    } finally {
+      this.saving = null;
+      this.update({});
+      if (this.dirty) void this.saveNow();
+    }
+  }
+
+  /** The edited template as template file markup (images embedded). */
+  private async templateHtml(name: string): Promise<string> {
+    const section = getSlidesContainer(this.requireDoc())?.querySelector(':scope > section');
+    if (!section) throw new Error('The template has no slide.');
+    const copy = templateFromSection(section, { name, canvas: this.canvasOf(this.doc!) });
+    await this.embedImages(copy);
+    return copy.outerHTML;
+  }
+
+  /** Embed a template's deck images as data URIs (named after their file). */
+  private async embedImages(copy: Element) {
+    for (const img of templateImages(copy)) {
+      const src = img.getAttribute('src')!;
+      const url = new URL(src, new URL('/deck/', window.location.href));
+      if (url.origin !== window.location.origin) continue; // remote image: keep the URL
+      let data = this.embeddedImages.get(url.href);
+      if (!data) {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        data = await blobToDataUri(await res.blob());
+        this.embeddedImages.set(url.href, data);
+      }
+      img.setAttribute('src', data);
+      img.setAttribute(ASSET_NAME_ATTR, decodeURIComponent(url.pathname.split('/').pop() ?? ''));
+    }
+  }
+
+  /**
+   * Make a text element a placeholder with `prompt` (emptied), change its prompt, or (null) turn
+   * it back into text. One undo step.
+   */
+  setPlaceholder(el: Element, prompt: string | null, mergeKey?: string): boolean {
+    const section = el.closest('section');
+    if (!section) return false;
+    return this.editSlide(
+      section,
+      prompt === null ? 'Remove placeholder' : 'Placeholder',
+      () => setTextPlaceholder(el, prompt),
+      { mergeKey },
+    );
+  }
+
+  /** Add an empty image placeholder box in the middle of the slide (template mode). */
+  insertImagePlaceholder(section: Element): Element | null {
+    const box = createImagePlaceholder(this.requireDoc(), this.canvasOf(this.requireDoc()));
+    return this.insertElement(section, box.outerHTML, 'Add image placeholder');
   }
 
   undo(): void {
@@ -1616,6 +1946,11 @@ export class DeckSession {
       // Files, not the document: nothing to save.
       this.refresh();
       void this.applyLibEntry(entry.updateId, state);
+      return;
+    }
+    if (entry.kind === 'css') {
+      this.refresh();
+      this.applyCssEntry(entry.block, entry[state], state);
       return;
     }
     const doc = this.requireDoc();
@@ -1675,12 +2010,19 @@ export class DeckSession {
   }
 
   private async doSave(force: boolean): Promise<void> {
-    const html = serializeDeck(this.doc!);
+    const template = this.deckStash ? this.snapshot.template : null;
+    // Taken now: edits made while saving mark the session dirty again.
+    const pending = template ? this.templateHtml(template.name) : serializeDeck(this.doc!);
     this.dirty = false;
     this.update({ saveState: 'saving', saveError: null });
     try {
-      const { version } = await this.api.save(html, this.version, force);
-      this.version = version;
+      if (template) {
+        const { id } = await this.api.saveTemplate(template.name, await pending, true);
+        if (this.snapshot.template) this.update({ template: { ...this.snapshot.template, id } });
+      } else {
+        const { version } = await this.api.save(await pending, this.version, force);
+        this.version = version;
+      }
       this.retries = 0;
       this.update({ saveState: this.dirty ? 'dirty' : 'saved', externalChange: false });
     } catch (err) {
@@ -1709,6 +2051,7 @@ export class DeckSession {
 
   /** Called when the editor regains focus: notice changes made to index.html outside slidesmith. */
   async checkExternalChange(): Promise<void> {
+    if (this.deckStash) return; // template mode: index.html is not being edited
     const busy = () => this.saving !== null || this.snapshot.saveState === 'conflict';
     if (this.snapshot.screen !== 'ready' || busy()) return;
     try {

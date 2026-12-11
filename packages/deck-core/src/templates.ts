@@ -4,8 +4,9 @@
  * canvas or on the size in `data-template-size` (user templates saved from other decks), and
  * scaled to the deck's canvas when inserted.
  */
-import type { DomParserLike } from './deck';
+import { getSlidesContainer, type DomParserLike } from './deck';
 import { findEditableBlocks } from './editing';
+import { insertChildIndented } from './format';
 import { readBox, setBox, uniqueId } from './layout';
 import { scaleSlideLayout, type SlideSize } from './slide-size';
 import { sanitizeFragment } from './sanitize';
@@ -178,4 +179,114 @@ export function fillImagePlaceholder(
   if (z !== undefined) writeStyleProps(img, { 'z-index': z });
   placeholder.replaceWith(img);
   return img;
+}
+
+// ---- template mode (editing a template on the canvas) ----
+
+/**
+ * A copy of the deck document whose slides are only the given template, instantiated at the
+ * deck's canvas: head, theme, custom.css and init script stay, so the editor's preview shows the
+ * template as it will look in this deck.
+ */
+export function templateDocument(
+  deckDoc: Document,
+  templateHtml: string,
+  canvas: SlideSize,
+): Document {
+  const doc = deckDoc.cloneNode(true) as Document;
+  const slides = getSlidesContainer(doc);
+  if (!slides) throw new Error('Not a reveal.js deck');
+  // Keep the whitespace before the first slide (indentation of inserted children).
+  const first = Array.from(slides.childNodes).find((n) => n.nodeType === 1) ?? null;
+  for (const node of Array.from(slides.childNodes)) if (node !== first) node.remove();
+  const holder = doc.createElement('template');
+  holder.innerHTML = instantiateTemplate(doc, templateHtml, canvas);
+  const section = holder.content.querySelector('section')!;
+  if (first) first.replaceWith(section);
+  else insertChildIndented(slides, section);
+  if (!section.nextSibling) slides.appendChild(doc.createTextNode('\n'));
+  return doc;
+}
+
+/**
+ * Template file markup for the edited template slide: no id, notes, SVG animation blocks or step
+ * placeholders (templates never contain `<script>`); the name and canvas recorded. Placeholders
+ * stay as they are. Images keep their `src`; the caller embeds them ({@link templateImages}).
+ */
+export function templateFromSection(
+  section: Element,
+  options: { name: string; canvas?: SlideSize },
+): Element {
+  const copy = slideToTemplate(section, { ...options, placeholders: false });
+  for (const el of Array.from(copy.querySelectorAll('script, [data-svg-step]'))) el.remove();
+  for (const attr of Array.from(copy.attributes)) {
+    if (attr.name.startsWith('data-template-') && attr.name !== TEMPLATE_NAME_ATTR) {
+      copy.removeAttribute(attr.name);
+    }
+  }
+  const c = options.canvas;
+  if (c && (c.width !== CANVAS_WIDTH || c.height !== CANVAS_HEIGHT)) {
+    copy.setAttribute(TEMPLATE_SIZE_ATTR, `${Math.round(c.width)}x${Math.round(c.height)}`);
+  }
+  return copy;
+}
+
+/** The prompt a text element would get as a placeholder (its text, shortened). */
+export function placeholderPrompt(el: Element): string {
+  const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) return 'Text';
+  return text.length > PROMPT_MAX ? `${text.slice(0, PROMPT_MAX - 1)}…` : text;
+}
+
+/**
+ * Make a text element a placeholder with `prompt` (its content is emptied), change the prompt,
+ * or (null) turn it back into text: the prompt becomes its text.
+ */
+export function setTextPlaceholder(el: Element, prompt: string | null): void {
+  if (prompt === null) {
+    const old = el.getAttribute(PLACEHOLDER_ATTR);
+    if (old === null) return;
+    el.removeAttribute(PLACEHOLDER_ATTR);
+    if (!el.textContent?.trim()) el.textContent = old;
+    return;
+  }
+  el.setAttribute(PLACEHOLDER_ATTR, prompt.trim() || 'Text');
+  el.innerHTML = '';
+}
+
+/** An empty image placeholder box: 40 % of the canvas width at 16:9, centred. */
+export function createImagePlaceholder(doc: Document, canvas: SlideSize): Element {
+  const width = Math.round(canvas.width * 0.4);
+  const height = Math.round((width * 9) / 16);
+  const el = doc.createElement('div');
+  el.setAttribute(IMAGE_PLACEHOLDER_ATTR, 'Image');
+  setBox(el, {
+    left: Math.round((canvas.width - width) / 2),
+    top: Math.round((canvas.height - height) / 2),
+    width,
+    height,
+  });
+  return el;
+}
+
+/** A safe file name for a template: letters, digits, space, `._-`; `.html` appended. */
+export function templateFileName(name: string): string {
+  const stem = name
+    .normalize('NFC')
+    .replace(/\.html?$/i, '')
+    .replace(/[^\p{L}\p{N}._ -]+/gu, '-')
+    .replace(/\s*-[\s-]*/g, '-')
+    .replace(/^[-. ]+|[-. ]+$/g, '')
+    .slice(0, 80);
+  return `${stem || 'template'}.html`;
+}
+
+/** "Title" → "Title (copy)", then "Title (copy 2)", … (not in `taken`, compared case-blind). */
+export function copyName(name: string, taken: readonly string[]): string {
+  const used = new Set(taken.map((t) => t.toLowerCase()));
+  const base = name.replace(/ \(copy(?: \d+)?\)$/, '');
+  for (let n = 1; ; n++) {
+    const candidate = `${base} (copy${n === 1 ? '' : ` ${n}`})`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
 }

@@ -206,7 +206,7 @@ test('readable HTML: inserts on their own line, Format, Untitled', async ({ page
   const deck = await newDeck(page, startDeck);
   await page.getByRole('button', { name: /2\s*First slide/ }).click();
   await page.getByRole('button', { name: '+ Slide' }).click();
-  await page.getByRole('button', { name: 'Blank' }).click();
+  await page.getByRole('button', { name: 'Blank', exact: true }).click();
   await expect(slideRows(page)).toHaveCount(3);
   await expect(slideRows(page).nth(2)).toHaveText(/3\s*Untitled/);
   await page.getByRole('button', { name: 'Text box' }).click();

@@ -86,7 +86,7 @@ export function createStarterDeck({
 
 /** Initial `theme/custom.css` for new decks. */
 export const STARTER_CUSTOM_CSS = `/* Custom styles for this deck. slidesmith only adds or removes the blocks marked
-   "slidesmith:" (Setup tab) and leaves everything else as it is. */
+   "slidesmith:" (Setup tab, theme designer) and leaves everything else as it is. */
 
 /* reveal.js themes are sized for a 960×700 canvas; slidesmith decks have a short side of 1080 px. */
 :root {

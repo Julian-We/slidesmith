@@ -17,6 +17,8 @@ import type { Config } from './config';
 import { atomicWrite, deckPath, DeckError, exists, serialized } from './deck-files';
 
 export const LIB_MANIFEST = 'versions.json';
+/** The bundled font list (vendor only; never copied into decks). */
+export const FONT_LIST = 'fonts/fonts.json';
 const UNDO_RECORDS = 5;
 
 export type LibFileStatus = 'missing' | 'current' | 'outdated' | 'edited' | 'different';
@@ -58,9 +60,20 @@ async function listFiles(root: string, rel = ''): Promise<string[]> {
   for (const entry of await readdir(join(root, rel), { withFileTypes: true })) {
     const childRel = rel ? `${rel}/${entry.name}` : entry.name;
     if (entry.isDirectory()) out.push(...(await listFiles(root, childRel)));
-    else if (entry.isFile() && childRel !== LIB_MANIFEST) out.push(childRel);
+    else if (entry.isFile() && childRel !== LIB_MANIFEST && childRel !== FONT_LIST)
+      out.push(childRel);
   }
   return out.sort();
+}
+
+/** The font a vendored path belongs to (`fonts/<id>/…`): fonts are copied only when used. */
+function fontOf(rel: string): string | null {
+  return /^fonts\/([^/]+)\//.exec(rel)?.[1] ?? null;
+}
+
+/** Whether the deck uses a bundled font (its `lib/fonts/<id>/` folder exists). */
+async function deckHasFont(config: Config, id: string): Promise<boolean> {
+  return exists(join(config.deckDir, 'lib', 'fonts', id));
 }
 
 let vendorCache: { dir: string; value: Promise<VendorManifest> } | null = null;
@@ -149,7 +162,14 @@ function classify(vendorHash: string, deckHash: string | null, m: DeckManifest, 
 
 async function classifyAll(config: Config, v: VendorManifest, m: DeckManifest) {
   const out = new Map<string, { status: LibFileStatus; deckHash: string | null }>();
+  const fonts = new Map<string, boolean>();
   for (const [rel, f] of v.files) {
+    // Fonts the deck doesn't use are not part of its lib/.
+    const font = fontOf(rel);
+    if (font) {
+      if (!fonts.has(font)) fonts.set(font, await deckHasFont(config, font));
+      if (!fonts.get(font)) continue;
+    }
     const deckHash = await deckFileHash(config, rel);
     out.set(rel, { status: classify(f.hash, deckHash, m, rel), deckHash });
   }
@@ -203,15 +223,31 @@ async function writeLibFile(config: Config, rel: string, bytes: Buffer): Promise
 export async function ensureLib(config: Config): Promise<{ copied: number }> {
   const v = await vendorManifest(config);
   const copied: string[] = [];
-  for (const [rel, f] of v.files) {
+  const required = [...v.files.keys()].filter((rel) => !fontOf(rel));
+  for (const rel of required) {
+    const f = v.files.get(rel)!;
     const target = await deckPath(config, join('lib', rel));
     if (await exists(target)) continue;
     await mkdir(await deckPath(config, join('lib', dirname(rel))), { recursive: true });
     await copyFile(f.abs, target, constants.COPYFILE_EXCL);
     copied.push(rel);
   }
+  await recordCopies(config, v, copied, copied.length === required.length);
+  return { copied: copied.length };
+}
+
+/**
+ * Record files slidesmith just copied in `lib/versions.json` (converting a manifest made before
+ * per-file records). `complete`: the copies are a whole fresh lib/ (it gets the bundled versions).
+ */
+async function recordCopies(
+  config: Config,
+  v: VendorManifest,
+  copied: string[],
+  complete: boolean,
+): Promise<void> {
   const m = await readDeckManifest(config);
-  if (!copied.length && m.files) return { copied: 0 };
+  if (!copied.length && m.files) return;
   let files: Record<string, string> = m.files ?? {};
   let versions = m.versions;
   if (m.exists && !m.files) {
@@ -224,11 +260,39 @@ export async function ensureLib(config: Config): Promise<{ copied: number }> {
   } else if (!m.exists) {
     // A fresh lib/ gets the bundled versions; files added to someone else's lib/ don't say
     // which versions the rest are.
-    versions = copied.length === v.files.size ? v.versions : {};
+    versions = complete ? v.versions : {};
   }
   for (const rel of copied) files[rel] = v.files.get(rel)!.hash;
   await writeManifest(config, versions, files);
-  return { copied: copied.length };
+}
+
+/** The bundled fonts (theme designer): family, files with weight/style/unicode range. */
+export async function bundledFonts(config: Config): Promise<unknown[]> {
+  try {
+    return JSON.parse(await readFile(join(config.vendorDir, FONT_LIST), 'utf8')) as unknown[];
+  } catch {
+    return [];
+  }
+}
+
+/** Copy one bundled font into the deck's `lib/fonts/<id>/` (missing files only) and record it. */
+export function addFont(config: Config, id: string): Promise<{ copied: number }> {
+  return serialized(async () => {
+    const v = await vendorManifest(config);
+    const rels = [...v.files.keys()].filter((rel) => fontOf(rel) === id);
+    if (!/^[a-z0-9-]+$/.test(id) || !rels.length) {
+      throw new DeckError('not-found', `slidesmith has no font "${id}"`);
+    }
+    const copied: string[] = [];
+    for (const rel of rels) {
+      const target = await deckPath(config, join('lib', rel)); // refuses links
+      if (await exists(target)) continue;
+      await writeLibFile(config, rel, await readFile(v.files.get(rel)!.abs));
+      copied.push(rel);
+    }
+    await recordCopies(config, v, copied, false);
+    return { copied: copied.length };
+  });
 }
 
 interface UndoRecord {
@@ -260,7 +324,13 @@ export function updateLib(
     const after = new Map<string, Buffer | null>();
     const files: Record<string, string> = {};
     for (const [rel, f] of v.files) {
-      const { status } = statuses.get(rel)!;
+      const entry = statuses.get(rel);
+      if (!entry) {
+        // A font the deck doesn't use: not copied; an old record stays.
+        if (m.files?.[rel]) files[rel] = m.files[rel];
+        continue;
+      }
+      const { status } = entry;
       const write =
         status === 'missing' ||
         status === 'outdated' ||

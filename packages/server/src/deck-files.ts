@@ -232,6 +232,11 @@ export const ASSET_EXTENSIONS = [
   'tif',
   'tiff',
   'pdf',
+  // Font files for the theme designer.
+  'woff2',
+  'woff',
+  'ttf',
+  'otf',
 ] as const;
 
 /** A safe file name for `assets/`: no folders, no leading dot, a known image extension. */
@@ -274,6 +279,15 @@ function looksLike(ext: string, bytes: Buffer): boolean {
       return ascii(0, 4) === 'II*\0' || ascii(0, 4) === 'MM\0*';
     case 'pdf':
       return ascii(0, 5) === '%PDF-';
+    case 'woff2':
+      return ascii(0, 4) === 'wOF2';
+    case 'woff':
+      return ascii(0, 4) === 'wOFF';
+    case 'ttf':
+    case 'otf': {
+      const tag = ascii(0, 4);
+      return tag === '\0\x01\0\0' || tag === 'OTTO' || tag === 'true' || tag === 'typ1';
+    }
     case 'svg': {
       const head = bytes
         .subarray(0, 4096)

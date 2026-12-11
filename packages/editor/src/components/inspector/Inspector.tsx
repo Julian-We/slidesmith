@@ -4,6 +4,7 @@ import type { SelectionCommands, SelectionInfo } from '../../preview/SelectionCo
 import type { DeckSession, SessionSnapshot } from '../../session/DeckSession';
 import { AnimateTab, type AnimateMode } from './AnimateTab';
 import { AiTab } from './AiTab';
+import { PlaceholderGroup } from './PlaceholderGroup';
 import { DesignTab } from './DesignTab';
 import { LayersTab } from './LayersTab';
 import { SetupTab } from './SetupTab';
@@ -44,7 +45,6 @@ interface Props {
   selection: SelectionCommands;
   onShowStep: (section: Element | null, step: number | null) => void;
   onError: (message: string) => void;
-  onCustomCssSaved: () => void;
   /** Open the lib/ update dialog (Setup → Deck files). */
   onOpenLibUpdate: () => void;
   /** Open the slide size dialog (Setup → Deck). */
@@ -154,6 +154,16 @@ export function Inspector(props: Props) {
             <DesignTab
               info={info}
               selection={selection}
+              placeholder={
+                snap.template && (
+                  <PlaceholderGroup
+                    session={props.session}
+                    el={first}
+                    section={section}
+                    readOnly={snap.readOnly}
+                  />
+                )
+              }
               imageScale={
                 scalable && (
                   <>
@@ -214,6 +224,7 @@ export function Inspector(props: Props) {
             onLayer={setLayer}
             anim={props.anim}
             onMakeAnimatable={props.onMakeAnimatable}
+            templateMode={snap.template !== null}
           />
         )}
         {tab === 'layers' && (
@@ -227,7 +238,12 @@ export function Inspector(props: Props) {
             onLayer={setLayer}
           />
         )}
-        {tab === 'ai' && (
+        {tab === 'ai' && snap.template && (
+          <p className="muted small inspector-hint" data-testid="template-mode-note">
+            The AI works on the deck’s slides. Click Done to leave template mode.
+          </p>
+        )}
+        {tab === 'ai' && !snap.template && (
           <AiTab
             selected={first}
             slideLabel={`Slide ${snap.currentPath.map((n) => n + 1).join('.')}`}
@@ -243,11 +259,12 @@ export function Inspector(props: Props) {
             revision={snap.revision}
             hasCustomCssLink={snap.hasCustomCssLink}
             onError={props.onError}
-            onCustomCssSaved={props.onCustomCssSaved}
+            cssRevision={snap.cssRevision}
             libStatus={snap.libStatus}
             onOpenLibUpdate={props.onOpenLibUpdate}
             slideSize={snap.slideSize}
             onOpenSlideSize={props.onOpenSlideSize}
+            templateMode={snap.template !== null}
           />
         )}
       </div>

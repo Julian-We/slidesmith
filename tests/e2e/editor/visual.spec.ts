@@ -496,7 +496,10 @@ test('sidebar: add, add vertical, duplicate, drag into and out of a stack, delet
     await page.getByRole('button', { name: `Slide ${n} actions` }).click();
     await page.getByRole('menuitem', { name: item }).click();
     if (item.startsWith('Add')) {
-      await page.getByRole('dialog').getByRole('button', { name: 'Title + bullets' }).click();
+      await page
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Title + bullets', exact: true })
+        .click();
     }
   };
 

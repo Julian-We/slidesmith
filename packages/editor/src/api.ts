@@ -1,4 +1,5 @@
 /** Typed client for the slidesmith server API. */
+import type { BundledFont } from '@slidesmith/deck-core';
 export interface DeckStatus {
   hostPath: string;
   hasIndex: boolean;
@@ -112,6 +113,14 @@ export const api = {
     }),
   ensureLib: () => request<{ copied: number }>('/api/deck/lib', { method: 'POST' }),
   libStatus: () => request<LibStatus>('/api/deck/lib'),
+  /** The fonts slidesmith ships (theme designer). */
+  fonts: () => request<BundledFont[]>('/api/fonts'),
+  /** Copy a bundled font into the deck's lib/fonts/ (missing files only). */
+  addFont: (id: string) =>
+    request<{ copied: number }>('/api/deck/lib/fonts', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
   updateLib: (replace: string[]) =>
     request<{ updateId: string | null; changed: number }>('/api/deck/lib/update', {
       method: 'POST',

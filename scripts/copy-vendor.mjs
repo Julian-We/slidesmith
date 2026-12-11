@@ -1,4 +1,4 @@
-// Copy the pinned front-end runtime (reveal.js, KaTeX, svg-anim) into build/vendor/.
+// Copy the pinned front-end runtime (reveal.js, KaTeX, svg-anim, theme fonts) into build/vendor/.
 // These files are served by the editor and, from Phase 1, copied into each deck's lib/ folder,
 // so decks and the app work offline. Versions come from package-lock.json (exact pins).
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -40,6 +40,50 @@ cpSync(katexSrc, `${out}/katex/dist`, {
 });
 mkdirSync(`${out}/svg-anim`);
 cpSync(svgAnim, `${out}/svg-anim/svg-anim.js`);
+
+// Fonts for the theme designer (open licences, @fontsource): latin + latin-ext woff2 in weights
+// 400/700 (italics where they exist). Copied into a deck's lib/fonts/<id>/ only when it uses
+// the font; fonts/fonts.json lists the files with their unicode ranges for @font-face rules.
+const FONTS = [
+  'source-sans-3',
+  'league-gothic',
+  'lato',
+  'montserrat',
+  'open-sans',
+  'inter',
+  'merriweather',
+  'roboto-slab',
+  'fira-sans',
+  'fira-code',
+];
+const fontList = [];
+for (const id of FONTS) {
+  const pkg = `${root}node_modules/@fontsource/${id}`;
+  const meta = JSON.parse(readFileSync(`${pkg}/metadata.json`, 'utf8'));
+  const ranges = JSON.parse(readFileSync(`${pkg}/unicode.json`, 'utf8'));
+  const files = [];
+  mkdirSync(`${out}/fonts/${id}`, { recursive: true });
+  for (const subset of ['latin', 'latin-ext']) {
+    for (const weight of [400, 700].filter((w) => meta.weights.includes(w))) {
+      for (const style of ['normal', 'italic'].filter((st) => meta.styles.includes(st))) {
+        const file = `${id}-${subset}-${weight}-${style}.woff2`;
+        if (!existsSync(`${pkg}/files/${file}`)) continue;
+        cpSync(`${pkg}/files/${file}`, `${out}/fonts/${id}/${file}`);
+        files.push({ file, weight, style, unicodeRange: ranges[subset] });
+      }
+    }
+  }
+  cpSync(`${pkg}/LICENSE`, `${out}/fonts/${id}/LICENSE`);
+  fontList.push({
+    id,
+    family: meta.family,
+    category: meta.category,
+    license: typeof meta.license === 'string' ? meta.license : meta.license?.type,
+    version: version(`@fontsource/${id}`),
+    files,
+  });
+}
+writeFileSync(`${out}/fonts/fonts.json`, `${JSON.stringify(fontList, null, 2)}\n`);
 
 const versions = {
   'reveal.js': version('reveal.js'),

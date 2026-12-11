@@ -7,7 +7,11 @@
  *   the whole serialized document.
  * - `lib`: files in the deck's `lib/` were updated; the server restores them (`updateId`), the
  *   document is not touched. `before`/`after` are markers.
+ * - `css`: a slidesmith block in `theme/custom.css` (theme designer, slide number style) changed;
+ *   `before`/`after` are the block's full text ('' = absent). Undo puts that block back into the
+ *   current file, so other edits to the file survive.
  */
+import type { CssBlockId } from './custom-css';
 import { getSlidesContainer } from './deck';
 import { getSlideAt } from './slides';
 
@@ -15,7 +19,8 @@ export type HistoryEntry =
   | { kind: 'slide'; path: number[]; before: string; after: string; label: string }
   | { kind: 'slides'; before: string; after: string; label: string }
   | { kind: 'document'; before: string; after: string; label: string }
-  | { kind: 'lib'; updateId: string; before: string; after: string; label: string };
+  | { kind: 'lib'; updateId: string; before: string; after: string; label: string }
+  | { kind: 'css'; block: CssBlockId; before: string; after: string; label: string };
 
 export interface PushOptions {
   /**
@@ -50,6 +55,7 @@ export class History {
       top.kind !== 'lib' &&
       (top.kind !== 'slide' ||
         (entry.kind === 'slide' && top.path.join('.') === entry.path.join('.'))) &&
+      (top.kind !== 'css' || (entry.kind === 'css' && top.block === entry.block)) &&
       top.after === entry.before
     ) {
       top.after = entry.after;
@@ -106,7 +112,8 @@ export type ApplyResult =
   | { kind: 'slide'; section: Element }
   | { kind: 'slides' }
   | { kind: 'document'; html: string }
-  | { kind: 'lib'; updateId: string; state: 'before' | 'after' };
+  | { kind: 'lib'; updateId: string; state: 'before' | 'after' }
+  | { kind: 'css'; block: CssBlockId; text: string };
 
 /**
  * Put `doc` into the entry's `before` (undo) or `after` (redo) state. For `document` entries the
@@ -135,5 +142,7 @@ export function applyHistoryEntry(
       return { kind: 'document', html };
     case 'lib':
       return { kind: 'lib', updateId: entry.updateId, state };
+    case 'css':
+      return { kind: 'css', block: entry.block, text: html };
   }
 }

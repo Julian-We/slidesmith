@@ -446,6 +446,20 @@ describe('assets', () => {
     expect(pdf.headers['content-security-policy']).toContain('sandbox');
   });
 
+  it('accepts font files with matching magic bytes', async () => {
+    const dir = tempDir();
+    const app = await appFor(dir);
+    const bytes = (head: string) => Buffer.concat([Buffer.from(head, 'latin1'), Buffer.alloc(32)]);
+    expect((await upload(app, 'My Font.woff2', bytes('wOF2'))).json()).toMatchObject({
+      path: 'assets/My-Font.woff2',
+    });
+    expect((await upload(app, 'a.woff', bytes('wOFF'))).statusCode).toBe(201);
+    expect((await upload(app, 'a.ttf', bytes('\0\x01\0\0'))).statusCode).toBe(201);
+    expect((await upload(app, 'a.otf', bytes('OTTO'))).statusCode).toBe(201);
+    expect((await upload(app, 'fake.woff2', PNG)).statusCode).toBe(400);
+    expect((await upload(app, 'fake.ttf', PNG)).statusCode).toBe(400);
+  });
+
   it('converts a PDF page to SVG (or explains that poppler is missing)', async () => {
     const dir = tempDir();
     const app = await appFor(dir);

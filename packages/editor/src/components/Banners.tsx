@@ -111,7 +111,7 @@ export function Banners({
           </button>
         </div>
       )}
-      {snap.revealStatus === 'external' && !keepExternal && !snap.readOnly && (
+      {snap.revealStatus === 'external' && !keepExternal && !snap.readOnly && !snap.template && (
         <div className="banner info" role="status" data-testid="reveal-banner">
           <span>
             This deck loads reveal.js from outside the deck folder (for example a CDN), so it may
@@ -126,7 +126,7 @@ export function Banners({
           </button>
         </div>
       )}
-      {snap.connection === 'ok' && (
+      {snap.connection === 'ok' && !snap.template && (
         <LibBanner
           key={hostPath}
           status={snap.libStatus}

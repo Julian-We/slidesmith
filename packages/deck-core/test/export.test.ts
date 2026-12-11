@@ -15,6 +15,8 @@ import {
   resolveDeckUrl,
   rewriteCssUrls,
   serializeDeck,
+  setThemeBlock,
+  toBase64,
   type ExportLoader,
 } from '../src';
 import { parse, parser } from './helpers';
@@ -371,5 +373,45 @@ describe('zip', () => {
 
   it('computes the standard CRC-32', () => {
     expect(crc32(enc.encode('123456789'))).toBe(0xcbf43926);
+  });
+});
+
+describe('theme designer fonts in exports', () => {
+  const css = setThemeBlock(
+    FILES['theme/custom.css']!,
+    {
+      mainFont: { kind: 'bundled', id: 'inter', family: 'Inter', category: 'sans-serif' },
+      headingFont: { kind: 'file', family: 'My Font', src: 'assets/My Font.woff2' },
+      background: { kind: 'image', src: 'assets/bg one.jpg' },
+    },
+    [
+      {
+        id: 'inter',
+        family: 'Inter',
+        category: 'sans-serif',
+        files: [{ file: 'inter-latin-400-normal.woff2', weight: 400, style: 'normal' }],
+      },
+    ],
+  )!;
+  const themed: ExportLoader = async (path) => {
+    const extra: Record<string, string> = {
+      'theme/custom.css': css,
+      'lib/fonts/inter/inter-latin-400-normal.woff2': 'wOF2-INTER',
+      'assets/My Font.woff2': 'wOF2-MINE',
+    };
+    const text = extra[path] ?? FILES[path];
+    return text === undefined ? null : { bytes: enc.encode(text) };
+  };
+
+  it('are part of the folder export and inlined in the single file', async () => {
+    const { files } = await exportFolder(richDeck(), parser, themed);
+    expect(dec.decode(files.get('lib/fonts/inter/inter-latin-400-normal.woff2'))).toBe(
+      'wOF2-INTER',
+    );
+    expect(dec.decode(files.get('assets/My Font.woff2'))).toBe('wOF2-MINE');
+    expect(files.has('assets/bg one.jpg')).toBe(true);
+    const { html } = await exportSingleFile(richDeck(), parser, themed, { renderMath });
+    expect(html).toContain(`data:font/woff2;base64,${toBase64(enc.encode('wOF2-INTER'))}`);
+    expect(html).toContain(`data:font/woff2;base64,${toBase64(enc.encode('wOF2-MINE'))}`);
   });
 });

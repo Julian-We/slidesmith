@@ -325,21 +325,90 @@ export class PreviewController implements PreviewHost {
     this.customCssRevision++;
     const doc = this.document();
     if (!doc) return;
+    const seq = this.themePreviewSeq;
+    let pending = 0;
+    const loaded = () => {
+      if (--pending > 0) return;
+      // The saved file now shows what the live theme preview showed (unless it changed again).
+      if (seq === this.themePreviewSeq) this.previewThemeCss(null);
+      for (const l of this.styleListeners) l();
+    };
     for (const link of Array.from(doc.querySelectorAll<HTMLLinkElement>('link[href]'))) {
       const url = new URL(link.href, window.location.href);
       if (url.pathname !== CUSTOM_CSS_URL) continue;
       url.searchParams.set('ss-v', String(this.customCssRevision));
+      pending++;
+      link.addEventListener('load', loaded, { once: true });
+      link.addEventListener('error', loaded, { once: true });
       link.setAttribute('href', url.pathname + url.search);
     }
+    if (!pending) {
+      pending = 1;
+      loaded();
+    }
+  }
+
+  private themePreviewSeq = 0;
+  private styleListeners = new Set<() => void>();
+
+  /**
+   * Show theme CSS in the preview before it is saved (theme designer): a preview-only `<style>`
+   * after the deck's stylesheets, removed once the saved custom.css has loaded. URLs must be
+   * absolute (`/deck/…`, `/vendor/…`). null removes it.
+   */
+  previewThemeCss(css: string | null) {
+    if (css !== null) this.themePreviewSeq++;
+    const doc = this.document();
+    if (!doc) return;
+    let style = doc.querySelector<HTMLStyleElement>('style[data-ss-theme-preview]');
+    if (css === null) {
+      style?.remove();
+    } else {
+      if (!style) {
+        style = doc.createElement('style');
+        style.setAttribute('data-ss-theme-preview', '');
+      }
+      // Last in the head, so it wins over the theme and the saved block.
+      doc.head.appendChild(style);
+      style.textContent = css;
+    }
+    for (const l of this.styleListeners) l();
+  }
+
+  /** Called after the preview's theme styles changed (live preview, custom.css reloaded). */
+  onStylesChanged(listener: () => void): () => void {
+    this.styleListeners.add(listener);
+    return () => this.styleListeners.delete(listener);
+  }
+
+  /** Computed values of CSS custom properties on the preview's root (theme designer). */
+  themeValues(names: readonly string[]): Record<string, string> | null {
+    const doc = this.document();
+    const win = doc?.defaultView;
+    if (!doc || !win) return null;
+    const cs = win.getComputedStyle(doc.documentElement);
+    return Object.fromEntries(names.map((n) => [n, cs.getPropertyValue(n).trim()]));
   }
 
   editingBlock(): HTMLElement | null {
     return this.editing;
   }
 
+  private readyWaiters: (() => void)[] = [];
+
+  /** Resolves once the preview is not rebuilding (right away when it isn't). */
+  private whenReady(): Promise<void> {
+    if (!this.loading) return Promise.resolve();
+    return new Promise((resolve) => this.readyWaiters.push(resolve));
+  }
+
   private setState(state: PreviewState) {
     this.state = state;
+    if (state.kind !== 'loading' && !this.loading) {
+      for (const w of this.readyWaiters.splice(0)) w();
+    }
     this.onState(state);
+    for (const l of this.styleListeners) l();
   }
 
   getState(): PreviewState {
@@ -1110,7 +1179,9 @@ export class PreviewController implements PreviewHost {
 
   /** The deck slide currently shown (a leaf slide). */
   currentDeckSlide(): Element | null {
-    const current = this.reveal?.getCurrentSlide();
+    const reveal = this.reveal;
+    // While a rebuild loads, the frame's reveal.js may not be set up yet.
+    const current = typeof reveal?.getCurrentSlide === 'function' ? reveal.getCurrentSlide() : null;
     const deckEl = current ? this.deckOf(current) : undefined;
     if (!deckEl) return null;
     // A shown AI suggestion is a detached slide (no path in the deck).
@@ -1121,6 +1192,15 @@ export class PreviewController implements PreviewHost {
   }
 
   // ---- toolbar commands ----
+
+  /** Template mode: an empty image placeholder box in the middle of the slide, selected. */
+  addImagePlaceholder() {
+    const section = this.currentDeckSlide();
+    if (!section) return;
+    this.stopEditing();
+    const el = this.session.insertImagePlaceholder(section);
+    if (el) this.selection.select([el]);
+  }
 
   addTextBox() {
     const section = this.currentDeckSlide();
@@ -1820,6 +1900,7 @@ export class PreviewController implements PreviewHost {
   }
 
   async addImages(files: File[], at?: { x: number; y: number }) {
+    await this.whenReady();
     const section = this.currentDeckSlide();
     if (!section) return;
     this.stopEditing();

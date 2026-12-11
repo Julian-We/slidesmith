@@ -39,6 +39,7 @@ import { Inspector } from './inspector/Inspector';
 import { SlideList } from './SlideList';
 import type { ShapeTool } from './ShapeMenu';
 import { Toolbar, type Panel } from './Toolbar';
+import { TemplateBar } from './TemplateBar';
 import { IMAGE_ACCEPT, isImportableImage } from '../image-import';
 import { PdfPageDialog } from './PdfPageDialog';
 import { ExportDialog } from './ExportDialog';
@@ -48,6 +49,7 @@ import { exportBaseName, type ExportKind } from '../export/run-export';
 
 const HtmlEditor = lazy(() => import('./HtmlEditor'));
 const CssEditor = lazy(() => import('./CssEditor'));
+const ThemePanel = lazy(() => import('./ThemePanel'));
 const CodePanel = lazy(() => import('./CodePanel'));
 
 type AddWhere = { after: number[] } | { below: number[] };
@@ -116,6 +118,7 @@ export function Editor({ session, snap: realSnap }: Props) {
   useEffect(() => void ai.checkStatus(), [ai]);
   const [preview, setPreview] = useState<PreviewState>({ kind: 'loading' });
   const [thumbnails, setThumbnails] = useState<SlideThumbnails | null>(null);
+  const [previewController, setPreviewController] = useState<PreviewController | null>(null);
   const [libDialog, setLibDialog] = useState(false);
   const [sizeDialog, setSizeDialog] = useState(false);
   const [selection, setSelection] = useState<SelectionInfo>(NO_SELECTION);
@@ -177,6 +180,7 @@ export function Editor({ session, snap: realSnap }: Props) {
     controller.onPointsShape = setPointsShape;
     controllerRef.current = controller;
     setThumbnails(thumbs);
+    setPreviewController(controller);
     ai.attach(controller);
     // A text edit in progress is committed before the lock when the server goes away, so it is
     // part of the unsaved changes that can be downloaded.
@@ -197,6 +201,12 @@ export function Editor({ session, snap: realSnap }: Props) {
     controllerRef.current?.reloadCustomCss();
     thumbnails?.customCssSaved();
   }, [thumbnails]);
+
+  // slidesmith wrote custom.css (theme designer, number style, undo/redo of those).
+  const cssRevision = snap.cssRevision;
+  useEffect(() => {
+    if (cssRevision) customCssSaved();
+  }, [cssRevision, customCssSaved]);
 
   // Shortcuts when the focus is in the editor UI rather than in the preview.
   useEffect(() => {
@@ -423,6 +433,7 @@ export function Editor({ session, snap: realSnap }: Props) {
           }}
           onCancelShape={() => controllerRef.current?.cancelShapeTool()}
           onImages={(files) => addImages(files)}
+          onImagePlaceholder={() => controllerRef.current?.addImagePlaceholder()}
           onPresent={() => void present()}
           onExport={(kind) => {
             controllerRef.current?.stopEditing();
@@ -457,7 +468,7 @@ export function Editor({ session, snap: realSnap }: Props) {
             slides={snap.slides}
             currentPath={snap.currentPath}
             leafCount={snap.leafCount}
-            readOnly={snap.readOnly}
+            readOnly={snap.readOnly || snap.template !== null}
             onSelect={(path) => session.navigate(path)}
             onAddSlide={(where) => {
               controllerRef.current?.stopEditing();
@@ -471,6 +482,15 @@ export function Editor({ session, snap: realSnap }: Props) {
             thumbnails={thumbnails}
           />
           <main className="stage-column">
+            {snap.template && (
+              <TemplateBar
+                key={snap.template.id}
+                session={session}
+                template={snap.template}
+                readOnly={snap.readOnly}
+                onBeforeDone={commit}
+              />
+            )}
             <SuggestionBar
               playing={playing}
               onPlay={() => void controllerRef.current?.playSlide()}
@@ -526,6 +546,16 @@ export function Editor({ session, snap: realSnap }: Props) {
               />
             </Suspense>
           )}
+          {panel === 'theme' && (
+            <Suspense fallback={<aside className="html-panel">Loading…</aside>}>
+              <ThemePanel
+                session={session}
+                snap={snap}
+                controller={previewController}
+                onClose={() => setPanel(null)}
+              />
+            </Suspense>
+          )}
           {!panel && inspectorOpen && (
             <Inspector
               session={session}
@@ -535,7 +565,6 @@ export function Editor({ session, snap: realSnap }: Props) {
               selection={commands}
               onShowStep={showStep}
               onError={setUploadError}
-              onCustomCssSaved={customCssSaved}
               onOpenLibUpdate={() => setLibDialog(true)}
               onOpenSlideSize={() => setSizeDialog(true)}
               onHide={() => showInspector(false)}
@@ -604,6 +633,15 @@ export function Editor({ session, snap: realSnap }: Props) {
             title={'below' in picker ? 'New vertical slide' : 'New slide'}
             readOnly={snap.readOnly}
             onClose={() => setPicker(null)}
+            onEdit={(template, opts) => {
+              setPicker(null);
+              // The theme and custom.css belong to the deck (their buttons hide in template mode).
+              setPanel((p) => (p === 'theme' || p === 'css' ? null : p));
+              commit();
+              session.editTemplate(template, opts).catch((err: unknown) => {
+                setUploadError(err instanceof Error ? err.message : String(err));
+              });
+            }}
             onPick={(html) => {
               const where = picker;
               setPicker(null);

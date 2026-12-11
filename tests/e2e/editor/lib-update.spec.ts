@@ -12,11 +12,13 @@ import { expect, repo, test, waitForPreview, type DeckServer } from './fixtures'
 const vendorDir = join(repo, 'build/vendor');
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 
+/** The files every deck's lib/ gets (theme designer fonts are copied only when used). */
 function vendorFiles(dir = vendorDir): string[] {
   return readdirSync(dir).flatMap((name) => {
     const abs = join(dir, name);
-    if (statSync(abs).isDirectory()) return vendorFiles(abs);
     const rel = relative(vendorDir, abs);
+    if (rel === 'fonts') return [];
+    if (statSync(abs).isDirectory()) return vendorFiles(abs);
     return rel === 'versions.json' ? [] : [rel];
   });
 }

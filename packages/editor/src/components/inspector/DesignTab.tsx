@@ -12,6 +12,8 @@ interface Props {
   shape?: ReactNode;
   /** Image scale calibration (when an image or inline SVG is selected). */
   imageScale?: ReactNode;
+  /** Template mode: placeholder settings. */
+  placeholder?: ReactNode;
 }
 
 const ALIGN: { edge: AlignEdge; label: string; title: string }[] = [
@@ -34,7 +36,7 @@ const ARRANGE = [
 ] as const;
 
 /** Position, size, rotation, alignment, stacking and alt text of the selection. */
-export function DesignTab({ info, selection, svgLayer, shape, imageScale }: Props) {
+export function DesignTab({ info, selection, svgLayer, shape, imageScale, placeholder }: Props) {
   if (!info.count) {
     return (
       <p className="muted small inspector-hint">
@@ -153,6 +155,7 @@ export function DesignTab({ info, selection, svgLayer, shape, imageScale }: Prop
           />
         </Group>
       )}
+      {placeholder}
       {imageScale}
       {shape}
       {s?.hasText && !shape && (

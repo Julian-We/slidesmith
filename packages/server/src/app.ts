@@ -20,7 +20,7 @@ import {
   writeDeckSource,
 } from './deck-files';
 import { deleteTemplate, listTemplates, saveTemplate } from './template-files';
-import { ensureLib, libStatus, restoreLib, updateLib } from './lib-files';
+import { addFont, bundledFonts, ensureLib, libStatus, restoreLib, updateLib } from './lib-files';
 import { pdfToSvg } from './pdf';
 import { mapFsError } from './errors';
 import {
@@ -532,6 +532,31 @@ export async function buildApp(
   });
 
   app.get('/api/deck/lib', async () => libStatus(config));
+
+  app.get('/api/fonts', async () => bundledFonts(config));
+
+  app.post<{ Body: { id: string } }>(
+    '/api/deck/lib/fonts',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['id'],
+          additionalProperties: false,
+          properties: { id: { type: 'string', maxLength: 80 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      try {
+        const result = await addFont(config, request.body.id);
+        if (result.copied) request.log.info(`added font ${request.body.id} to lib/fonts/`);
+        return result;
+      } catch (err) {
+        return sendDeckError(reply, err);
+      }
+    },
+  );
 
   app.post<{ Body: { replace: string[] } }>(
     '/api/deck/lib/update',

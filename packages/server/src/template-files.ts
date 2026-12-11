@@ -7,6 +7,7 @@
  */
 import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { templateFileName } from '@slidesmith/deck-core';
 import type { Config } from './config';
 import { atomicWrite, DeckError, exists, resolveInside, serialized } from './deck-files';
 
@@ -51,17 +52,8 @@ export async function listTemplates(config: Config): Promise<TemplateFile[]> {
   ];
 }
 
-/** A safe file name for a template: letters, digits, space, `._-`; `.html` appended. */
-export function templateFileName(name: string): string {
-  const stem = name
-    .normalize('NFC')
-    .replace(/\.html?$/i, '')
-    .replace(/[^\p{L}\p{N}._ -]+/gu, '-')
-    .replace(/\s*-[\s-]*/g, '-')
-    .replace(/^[-. ]+|[-. ]+$/g, '')
-    .slice(0, 80);
-  return `${stem || 'template'}.html`;
-}
+/** A safe file name for a template (shared with the editor). */
+export { templateFileName };
 
 /** Save a user template. Refuses to replace an existing file unless `overwrite` is set. */
 export function saveTemplate(

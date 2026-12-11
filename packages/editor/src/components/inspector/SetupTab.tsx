@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   getSlideNumberStyle,
-  setSlideNumberStyle,
+  PLAIN_SLIDE_NUMBER_CSS,
   REVEAL_OPTIONS,
   type SlideNumberStyle,
   type RevealOptionName,
@@ -9,7 +9,7 @@ import {
   type RevealOptions,
   type SlideSizeInfo,
 } from '@slidesmith/deck-core';
-import { api, ApiError, type LibStatus } from '../../api';
+import { api, type LibStatus } from '../../api';
 import { LibSetup } from '../LibUpdate';
 import { SlideSizeRow } from '../SlideSizeDialog';
 import type { DeckSession } from '../../session/DeckSession';
@@ -27,12 +27,14 @@ interface Props {
   /** The deck loads `theme/custom.css`. */
   hasCustomCssLink: boolean;
   onError: (message: string) => void;
-  /** `theme/custom.css` was written: reload it in the preview. */
-  onCustomCssSaved: () => void;
+  /** Bumped when slidesmith wrote `theme/custom.css` (re-read the number style). */
+  cssRevision: number;
   libStatus: LibStatus | null;
   onOpenLibUpdate: () => void;
   slideSize: SlideSizeInfo;
   onOpenSlideSize: () => void;
+  /** Template mode: deck settings belong to the deck. */
+  templateMode?: boolean;
 }
 
 const SLIDE_NUMBER_FORMATS = [
@@ -51,11 +53,10 @@ function slideNumberValue(v: RevealOptionValue): string {
 
 /**
  * Slide number look: "Plain" is a marked block in `theme/custom.css` (works without slidesmith,
- * editable in the Custom CSS editor); "Box" is reveal.js's default. Not on the undo stack (like
- * other custom.css edits): choosing the other style again reverts it.
+ * editable in the Custom CSS editor); "Box" is reveal.js's default. Undoable (a `css` entry).
  */
 function NumberStyleField(props: Props & { disabled: boolean }) {
-  const { session, readOnly, hasCustomCssLink, onError, onCustomCssSaved } = props;
+  const { session, readOnly, hasCustomCssLink, onError, cssRevision } = props;
   const [style, setStyle] = useState<SlideNumberStyle | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -68,30 +69,21 @@ function NumberStyleField(props: Props & { disabled: boolean }) {
     return () => {
       live = false;
     };
-  }, []);
+  }, [cssRevision]);
 
   const change = async (next: SlideNumberStyle) => {
     setBusy(true);
     try {
-      // Read the file again right before writing (it may have changed in the CSS editor).
-      const current = await api.customCss();
-      const css = setSlideNumberStyle(current.css, next);
-      if (css === null) {
-        onError(
-          'The slide number block in theme/custom.css was edited by hand. Change it in Custom CSS.',
-        );
-        return;
-      }
-      if (css !== (current.css ?? '')) await api.saveCustomCss(css, current.version);
+      // An existing (possibly hand-edited) plain block is kept.
+      await session.updateCssBlock(
+        'slide number',
+        (current) => (next === 'plain' ? current || PLAIN_SLIDE_NUMBER_CSS : ''),
+        'Number style',
+      );
       if (next === 'plain' && !hasCustomCssLink) session.addCustomCssLink();
       setStyle(next);
-      onCustomCssSaved();
     } catch (err) {
-      onError(
-        err instanceof ApiError && err.status === 409
-          ? 'theme/custom.css changed on disk meanwhile. Try again.'
-          : `Could not change theme/custom.css: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      onError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -354,6 +346,18 @@ function SlideSettings({ session, section, readOnly, onError }: Props) {
 
 /** Deck-wide reveal.js options and the current slide's background. */
 export function SetupTab(props: Props) {
+  if (props.templateMode) {
+    return (
+      <>
+        <Group title="This slide">
+          <SlideSettings {...props} />
+        </Group>
+        <p className="muted small" data-testid="template-mode-note">
+          Slide size, theme and other deck settings belong to the deck. Click Done to change them.
+        </p>
+      </>
+    );
+  }
   return (
     <>
       <Group title="Deck">

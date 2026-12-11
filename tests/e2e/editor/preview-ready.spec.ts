@@ -39,7 +39,7 @@ test('a request that never finishes does not keep the preview loading', async ({
 
   // Edits reach the preview without a reload.
   await page.getByRole('button', { name: '+ Slide' }).click();
-  await page.getByRole('button', { name: 'Section header' }).click();
+  await page.getByRole('button', { name: 'Section header', exact: true }).click();
   await expect(slideRows(page)).toHaveCount(3);
   await expect(preview(page).locator('.slides > section')).toHaveCount(3);
 

@@ -87,7 +87,7 @@ The sidebar on the right (toggle: "Inspector" in the toolbar) has five tabs:
   progress bar and default transition (written into your `Reveal.initialize({...})` call), and
   the current slide's background colour or image. "Number style: Plain" shows the slide number in
   the theme's colours; it is a marked block in `theme/custom.css` that you can adjust in the
-  Custom CSS editor.
+  Custom CSS editor (undoable).
 - **✨ AI**: change the current slide or write a new one after it from an instruction (see "AI
   features" below).
 
@@ -119,7 +119,28 @@ each element on its own line (text inside paragraphs and code stays as it is).
 - **Save as template…** (slide ⋯ menu) stores the slide in `~/.config/slidesmith/templates/`.
   Optionally its text becomes placeholders; its images are embedded, so the template works in
   any deck (they are copied to that deck's `assets/` on insert). Delete templates in the picker.
+- **Editing templates**: in the picker, **Edit** opens one of your templates on the canvas,
+  **Edit a copy** does the same with a copy of a built-in (built-ins themselves don't change),
+  and **New template** starts from a blank slide. The canvas then shows only the template, in
+  your deck's theme and slide size, with all the usual tools; changes are saved to the template
+  file automatically and Undo works as usual. Make text a placeholder in Inspector → Design →
+  Placeholder (with its prompt), add an empty picture box with **Image placeholder**, and rename
+  the template in the bar above the slide. **Done** goes back to the deck, which isn't changed
+  (pictures you add are stored in its `assets/` and embedded in the template). Theme, slide size,
+  export and other deck settings wait until you're back; SVG animation steps can't be part of a
+  template.
 - **Theme**: the toolbar dropdown switches between the reveal.js themes (undoable).
+- **Design…** opens the theme designer next to the slide: colours (background, text, headings,
+  links, selection), fonts for body, headings and code, text sizes, heading style and a
+  background gradient or picture, on top of the base theme. Changes show on your slides at once
+  and are undoable; blank fields keep the theme's value, and **Reset to base theme** removes
+  everything the designer set. Fonts: ten bundled open-licence fonts (Source Sans 3, Inter,
+  Lato, Montserrat, Open Sans, Fira Sans, League Gothic, Merriweather, Roboto Slab, Fira Code;
+  copied into the deck's `lib/fonts/` when you pick one, so the deck works offline), system
+  fonts (look different on other computers) or your own font file (**Add font file…**: woff2,
+  woff, ttf or otf, stored in `assets/`; make sure its licence allows embedding). The design is
+  a marked block in `theme/custom.css`; your own CSS later in the file still wins (the panel
+  says when).
 - **Custom CSS** opens an editor for the deck's `theme/custom.css`; changes are saved after a
   second and show up in the preview right away.
 
@@ -335,12 +356,13 @@ ignores all of it:
   and `data-id` / `data-auto-animate` for auto-animate.
 - One `<script type="application/json" class="ss-anim">` block per slide with SVG animations,
   played by `lib/svg-anim/svg-anim.js`.
-- `lib/` with the pinned reveal.js, KaTeX and svg-anim files, and `lib/versions.json`, which
-  records what slidesmith copied. When a newer slidesmith brings newer files, a banner offers
+- `lib/` with the pinned reveal.js, KaTeX and svg-anim files (plus `lib/fonts/` for bundled
+  fonts the theme uses, each with its licence), and `lib/versions.json`, which records what
+  slidesmith copied. When a newer slidesmith brings newer files, a banner offers
   **Update lib/…**; nothing changes until you click it, files you edited by hand are kept unless
   you tick them, and Undo restores the old files while the editor is open.
-- `assets/` for pictures, and `theme/custom.css`, in which slidesmith only edits its own marked
-  blocks (`/* slidesmith: … */`).
+- `assets/` for pictures and your font files, and `theme/custom.css`, in which slidesmith only
+  edits its own marked blocks (`/* slidesmith: … */`: slide number style, theme designer).
 - Inline `style` positions (`position: absolute; left/top/width…`) for things you moved.
 
 Markup it doesn't know (custom elements, attributes, classes, scripts) is kept as it is.

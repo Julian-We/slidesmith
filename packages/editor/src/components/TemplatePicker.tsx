@@ -12,6 +12,11 @@ interface Props {
   title: string;
   readOnly: boolean;
   onPick: (html: string) => void;
+  /** Edit a template on the canvas (`copy`: as a new user template named `copyAs`, if given). */
+  onEdit?: (
+    template: { id: string; name: string; html: string; source: 'builtin' | 'user' },
+    opts: { copy: boolean; copyAs?: string; taken: string[] },
+  ) => void;
   onClose: () => void;
 }
 
@@ -59,6 +64,7 @@ export function TemplatePicker({
   title,
   readOnly,
   onPick,
+  onEdit,
   onClose,
 }: Props) {
   const box = thumbBox(canvas);
@@ -120,6 +126,23 @@ export function TemplatePicker({
       setReload((n) => n + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const taken = items?.filter((i) => i.source === 'user').map((i) => i.name) ?? [];
+  const edit = (item: Item, copyAs?: string) => {
+    if (!item.html || !onEdit) return;
+    onEdit(
+      { id: item.id, name: item.name, html: item.html, source: item.source },
+      { copy: item.source !== 'user' || copyAs !== undefined, copyAs, taken },
+    );
+  };
+  const blank = items?.find((i) => i.source === 'builtin' && /blank/i.test(i.id) && i.html) ?? null;
+  const newName = () => {
+    const used = new Set(taken.map((t) => t.toLowerCase()));
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? 'New template' : `New template ${n}`;
+      if (!used.has(name.toLowerCase())) return name;
     }
   };
 
@@ -189,6 +212,22 @@ export function TemplatePicker({
                 </span>
                 <span className="tpl-name">{item.name}</span>
               </button>
+              {onEdit && item.html && (
+                <button
+                  type="button"
+                  className="tpl-edit"
+                  disabled={readOnly}
+                  aria-label={`${item.source === 'user' ? 'Edit' : 'Edit a copy of'} template ${item.name}`}
+                  title={
+                    item.source === 'user'
+                      ? 'Edit this template on the canvas'
+                      : 'Built-in templates can’t be changed: edit a copy of it'
+                  }
+                  onClick={() => edit(item)}
+                >
+                  {item.source === 'user' ? 'Edit' : 'Edit a copy'}
+                </button>
+              )}
               {item.source === 'user' && (
                 <button
                   type="button"
@@ -219,6 +258,16 @@ export function TemplatePicker({
         <div className="modal-head">
           <h2>{title}</h2>
           <div className="spacer" />
+          {onEdit && (
+            <button
+              type="button"
+              disabled={readOnly || !blank}
+              title="Start a new template from a blank slide"
+              onClick={() => blank && edit(blank, newName())}
+            >
+              New template
+            </button>
+          )}
           <button type="button" onClick={onClose}>
             Cancel
           </button>

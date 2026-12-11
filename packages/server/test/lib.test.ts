@@ -50,6 +50,10 @@ function vendor(): string {
     'versions.json',
     JSON.stringify({ 'reveal.js': '6.0.2', katex: '0.19.1', 'svg-anim': '0.2.0' }),
   );
+  // A bundled font: only copied into decks that use it.
+  put(v, 'fonts/inter/inter-latin-400-normal.woff2', 'wOF2 inter 400');
+  put(v, 'fonts/inter/LICENSE', 'OFL');
+  put(v, 'fonts/fonts.json', JSON.stringify([{ id: 'inter', family: 'Inter', files: [] }]));
   return v;
 }
 
@@ -247,5 +251,34 @@ describe('lib/ update', () => {
     const gone = await post('/api/deck/lib/restore', { updateId: 'nope', state: 'before' });
     expect(gone.statusCode).toBe(410);
     expect(gone.json().error).toBe('lib-undo-gone');
+  });
+});
+
+describe('bundled fonts', () => {
+  it('are listed, not copied into new decks, and added on request (recorded)', async () => {
+    const { deck, app, post, status } = await setup();
+    expect((await app.inject({ url: '/api/fonts' })).json()).toEqual([
+      { id: 'inter', family: 'Inter', files: [] },
+    ]);
+    await post('/api/deck/lib', {});
+    expect(existsSync(join(deck, 'lib/fonts'))).toBe(false);
+    expect(existsSync(join(deck, 'lib/fonts/fonts.json'))).toBe(false);
+    expect((await status()).files).toEqual([]);
+
+    expect((await post('/api/deck/lib/fonts', { id: 'inter' })).json()).toEqual({ copied: 2 });
+    expect(read(deck, 'lib/fonts/inter/inter-latin-400-normal.woff2')).toBe('wOF2 inter 400');
+    const manifest = JSON.parse(read(deck, 'lib/versions.json'));
+    expect(manifest.files['fonts/inter/LICENSE']).toBe(sha('OFL'));
+    expect(manifest['reveal.js']).toBe('6.0.2');
+    expect((await status()).files).toEqual([]);
+    expect((await post('/api/deck/lib/fonts', { id: 'inter' })).json()).toEqual({ copied: 0 });
+
+    // A used font is part of lib/ updates.
+    put(deck, 'lib/fonts/inter/LICENSE', 'old');
+    expect(byStatus(await status())).toEqual({ 'fonts/inter/LICENSE': 'edited' });
+
+    for (const id of ['nope', '../reveal', 'inter/../x']) {
+      expect((await post('/api/deck/lib/fonts', { id })).statusCode).toBe(404);
+    }
   });
 });

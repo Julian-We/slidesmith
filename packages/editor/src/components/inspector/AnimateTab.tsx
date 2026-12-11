@@ -14,6 +14,8 @@ import { SvgAnimPanel, type AnimActions } from './SvgAnimPanel';
 export type AnimateMode = 'object' | 'slide';
 
 interface Props {
+  /** Template mode: SVG animation steps can't be stored in templates. */
+  templateMode?: boolean;
   mode: AnimateMode;
   onMode: (mode: AnimateMode) => void;
   info: SelectionInfo;
@@ -233,7 +235,12 @@ export function AnimateTab(props: Props) {
           {svgImage && !props.readOnly && (
             <SvgImageGroup img={svgImage} onMakeAnimatable={props.onMakeAnimatable} />
           )}
-          {section && (props.svg || hasSvg) && (
+          {section && (props.svg || hasSvg) && props.templateMode && (
+            <p className="muted small" data-testid="template-mode-note">
+              SVG animation steps can’t be stored in templates. Add them on the slides made from it.
+            </p>
+          )}
+          {section && (props.svg || hasSvg) && !props.templateMode && (
             <SvgAnimPanel
               session={props.session}
               section={section}
