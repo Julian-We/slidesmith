@@ -1,3 +1,5 @@
+import { ArrowDown, ArrowUp } from 'lucide-react';
+import { IconButton } from '../../ui/IconButton';
 import { useState } from 'react';
 import {
   isMathBlock,
@@ -94,26 +96,22 @@ export function LayersTab({ section, info, selection, readOnly, svg, layer, onLa
               </button>
               {!readOnly && (
                 <span className="layer-actions">
-                  <button
-                    type="button"
+                  <IconButton
+                    icon={ArrowUp}
                     className="icon"
-                    aria-label={`Move up: ${label}`}
-                    title="Bring forward"
+                    label={`Move up: ${label}`}
+                    detail="Bring forward"
                     disabled={i === 0}
                     onClick={() => move(i, i - 1)}
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
+                  />
+                  <IconButton
+                    icon={ArrowDown}
                     className="icon"
-                    aria-label={`Move down: ${label}`}
-                    title="Send backward"
+                    label={`Move down: ${label}`}
+                    detail="Send backward"
                     disabled={i === layers.length - 1}
                     onClick={() => move(i, i + 1)}
-                  >
-                    ↓
-                  </button>
+                  />
                 </span>
               )}
             </li>

@@ -71,7 +71,7 @@ async function setup(page: Page, startDeck: (o?: object) => Promise<DeckServer>)
 
 /** Download through the Export menu; returns the file's path and suggested name. */
 async function download(page: Page, item: RegExp) {
-  await page.getByRole('button', { name: 'Export ▾' }).click();
+  await page.getByRole('button', { name: 'Export' }).click();
   await page.getByRole('menuitem', { name: item }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByTestId('export-summary')).toBeVisible({ timeout: 20_000 });

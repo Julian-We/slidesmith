@@ -155,13 +155,15 @@ export const test = base.extend<{
       };
     });
     for (const p of procs) p.kill('SIGTERM');
-    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+    // A server that was just sent SIGTERM may still write a file (ENOTEMPTY): retry.
+    for (const d of dirs)
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   },
 });
 
 export { expect };
 
-/** The slide rows of the sidebar (not the ⋯ menus or the "+ Slide" button). */
+/** The slide rows of the sidebar (not the ⋯ menus or the "New slide" button). */
 export function slideRows(page: Page): Locator {
   return page.getByRole('navigation', { name: 'Slides' }).locator('button[data-key]');
 }

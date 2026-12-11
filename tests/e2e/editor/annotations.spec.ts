@@ -35,7 +35,7 @@ async function drag(
 }
 
 async function chooseShape(page: Page, name: string) {
-  await page.getByRole('button', { name: 'Shape ▾' }).click();
+  await page.getByRole('button', { name: 'Shape' }).click();
   await page
     .getByRole('menu', { name: 'Shapes' })
     .getByRole('menuitem', { name, exact: true })
@@ -109,9 +109,19 @@ test('annotation shapes: brace, label callout, bubble, rings, highlighter, block
   await page.mouse.click(at(1400, 300).x, at(1400, 300).y);
   await expect.poll(() => deck.shapes().length).toBe(3);
   const bubble = () => deck.shapes()[2]!;
-  expect(num(bubble().getAttribute('style'), 'left')).toBe(1240);
-  await drag(page, at(1240 + 80, 220 + 240), at(1500, 500));
-  await expect.poll(() => params(bubble()).target).toEqual([260, 280]);
+  // Centred on the click (1240, 220); one screen pixel is about 3 canvas px in the test window.
+  const bl = num(bubble().getAttribute('style'), 'left');
+  const bt = num(bubble().getAttribute('style'), 'top');
+  expect(Math.abs(bl - 1240)).toBeLessThanOrEqual(3);
+  await drag(page, at(bl + 80, bt + 240), at(1500, 500));
+  await expect
+    .poll(() => {
+      const t = params(bubble()).target as [number, number] | undefined;
+      if (!t) return Infinity;
+      const [tx, ty] = t;
+      return Math.max(Math.abs(tx - (1500 - bl)), Math.abs(ty - (500 - bt)));
+    })
+    .toBeLessThanOrEqual(3);
 
   // Hand-drawn ring: Redraw changes only the seed.
   await page.keyboard.press('Escape');
@@ -207,8 +217,11 @@ test('scale bars: calibrate an image, linked bar follows resizes and values; man
       width: number;
     } | null;
   await expect.poll(() => scale()?.key).toBe('s1');
-  expect(Math.abs(scale()!.width - (100 * width) / 400)).toBeLessThan(1);
+  // Each measured point can be off by a screen pixel (about 3 canvas px here).
+  expect(Math.abs(scale()!.width - (100 * width) / 400)).toBeLessThan(((100 * width) / 400) * 0.02);
   await expect(group.getByTestId('image-scale')).toContainText('µm');
+  /** Canvas px per µm from the stored calibration (bar lengths follow it, not the ideal 4). */
+  const pxPerUnit = () => num(img().getAttribute('style'), 'width') / scale()!.width;
 
   // A scale bar drawn on the image is linked: 180 px ≈ 45 µm → 50 µm → 200 px.
   at = await canvas(page);
@@ -219,7 +232,9 @@ test('scale bars: calibrate an image, linked bar follows resizes and values; man
     .poll(() => doc(deck.read()).querySelector('[data-ss-shape]') && params(bar()).ref)
     .toBe('s1');
   expect(params(bar())).toMatchObject({ type: 'scalebar', value: 50, unit: 'µm' });
-  expect(Math.abs(num(bar().getAttribute('style'), 'width') - 200)).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(num(bar().getAttribute('style'), 'width') - 50 * pxPerUnit()),
+  ).toBeLessThanOrEqual(1);
   await expect(present(page).locator('[data-ss-scale-label]')).toHaveText('50 µm');
   // Linked bars only have left/right handles.
   await expect(preview(page).locator('.moveable-control.moveable-se')).toHaveCount(0);
@@ -228,15 +243,20 @@ test('scale bars: calibrate an image, linked bar follows resizes and values; man
   const panel = page.getByRole('region', { name: 'Shape' });
   await panel.getByLabel('Length').fill('25');
   await panel.getByLabel('Length').press('Enter');
-  await expect.poll(() => Math.round(num(bar().getAttribute('style'), 'width'))).toBe(100);
+  await expect
+    .poll(() => Math.abs(num(bar().getAttribute('style'), 'width') - 25 * pxPerUnit()))
+    .toBeLessThanOrEqual(1);
   await expect(present(page).locator('[data-ss-scale-label]')).toHaveText('25 µm');
 
   // Resize the image to twice its width: the bar follows.
   await present(page).locator('img').click();
   await page.getByLabel('W', { exact: true }).fill(String(width * 2));
   await page.getByLabel('W', { exact: true }).press('Enter');
-  await expect.poll(() => Math.round(num(bar().getAttribute('style'), 'width'))).toBe(200);
-  await expect.poll(() => scale()!.width).toBeCloseTo((100 * width) / 400, 0);
+  await expect.poll(() => num(img().getAttribute('style'), 'width')).toBe(width * 2);
+  await expect
+    .poll(() => Math.abs(num(bar().getAttribute('style'), 'width') - 25 * pxPerUnit()))
+    .toBeLessThanOrEqual(1);
+  expect(pxPerUnit()).toBeGreaterThan(7.5);
 
   // A manual bar elsewhere (not on the image).
   await page.keyboard.press('Escape');

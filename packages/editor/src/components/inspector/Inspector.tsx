@@ -1,3 +1,5 @@
+import { PanelRightClose, Sparkles, type LucideIcon } from 'lucide-react';
+import { IconButton } from '../../ui/IconButton';
 import { useEffect, useState } from 'react';
 import { isInlineSvg, isShape, shapeSvg } from '@slidesmith/deck-core';
 import type { SelectionCommands, SelectionInfo } from '../../preview/SelectionController';
@@ -18,12 +20,12 @@ import { SvgLayerPanel } from './SvgLayerPanel';
 
 export type InspectorTab = 'design' | 'animate' | 'layers' | 'setup' | 'ai';
 
-const TABS: { id: InspectorTab; label: string }[] = [
+const TABS: { id: InspectorTab; label: string; icon?: LucideIcon }[] = [
   { id: 'design', label: 'Design' },
   { id: 'animate', label: 'Animate' },
   { id: 'layers', label: 'Layers' },
   { id: 'setup', label: 'Setup' },
-  { id: 'ai', label: '✨ AI' },
+  { id: 'ai', label: 'AI', icon: Sparkles },
 ];
 
 const TAB_KEY = 'slidesmith.inspectorTab';
@@ -127,19 +129,18 @@ export function Inspector(props: Props) {
             }}
             tabIndex={tab === t.id ? 0 : -1}
           >
+            {t.icon && <t.icon size={14} strokeWidth={1.75} className="sparkle" aria-hidden />}
             {t.label}
           </button>
         ))}
         <div className="spacer" />
-        <button
-          type="button"
+        <IconButton
+          icon={PanelRightClose}
           className="icon"
-          aria-label="Hide inspector"
-          title="Hide inspector"
+          label="Hide inspector"
+          detail="Hide inspector"
           onClick={props.onHide}
-        >
-          ⟩
-        </button>
+        />
       </div>
       <div
         className="inspector-body"

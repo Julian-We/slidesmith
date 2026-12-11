@@ -1,3 +1,5 @@
+import { X } from 'lucide-react';
+import { IconButton } from '../../ui/IconButton';
 import { useState } from 'react';
 import { AI_MODEL_LABELS, describeForAi } from '../../session/AiSession';
 import { AiProgress, AiSetup } from '../ai/AiStatus';
@@ -74,15 +76,13 @@ export function AiTab({ selected, slideLabel, readOnly }: Props) {
             <span>
               Focus: <strong>{describeForAi(focus)}</strong>
             </span>
-            <button
-              type="button"
+            <IconButton
+              icon={X}
               className="icon"
-              aria-label="Remove focus"
-              title="Apply the instruction to the whole slide"
+              label="Remove focus"
+              detail="Apply the instruction to the whole slide"
               onClick={() => setDismissedFocus(focus)}
-            >
-              ×
-            </button>
+            />
           </div>
         )}
         <div className="icon-row">

@@ -40,7 +40,7 @@ function picker(page: Page) {
 }
 
 async function addFromTemplate(page: Page, name: string) {
-  await page.getByRole('button', { name: '+ Slide' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
   await picker(page).getByRole('button', { name, exact: true }).click();
   await expect(picker(page)).toHaveCount(0);
 }
@@ -74,7 +74,7 @@ test('the picker shows the built-ins in the deck theme; keyboard picks; one undo
   await page.getByLabel('Theme').selectOption('moon');
   await expect.poll(() => deck.read()).toContain('lib/reveal/theme/moon.css');
 
-  await page.getByRole('button', { name: '+ Slide' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
   const dialog = picker(page);
   await expect(dialog.locator('.tpl-section').first().locator('.tpl-name')).toHaveText(BUILTINS);
   await expect(dialog.getByText('None yet.')).toBeVisible();
@@ -101,7 +101,7 @@ test('the picker shows the built-ins in the deck theme; keyboard picks; one undo
   expect(deck.read()).not.toContain('data-template-name');
 
   // The picker remembers the template used last.
-  await page.getByRole('button', { name: '+ Slide' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
   await expect(
     picker(page).getByRole('button', { name: 'Section header', exact: true }),
   ).toBeFocused();
@@ -322,7 +322,7 @@ test('save a slide as a template, use it in another deck (image moves to assets/
   // A second deck with the same config folder.
   const page2 = await page.context().newPage();
   const second = await newDeck(page2, startDeck, { templatesDir: first.templatesDir });
-  await page2.getByRole('button', { name: '+ Slide' }).click();
+  await page2.getByRole('button', { name: 'New slide' }).click();
   const mine = picker(page2).getByRole('region', { name: 'My templates' });
   await mine.getByRole('button', { name: 'Logo slide', exact: true }).click();
   await expect.poll(() => second.read()).toContain('src="assets/logo.png"');
@@ -335,7 +335,7 @@ test('save a slide as a template, use it in another deck (image moves to assets/
   expect(second.read()).not.toContain('data-asset-name');
 
   // Delete it from the picker.
-  await page2.getByRole('button', { name: '+ Slide' }).click();
+  await page2.getByRole('button', { name: 'New slide' }).click();
   page2.once('dialog', (d) => void d.accept());
   await picker(page2).getByRole('button', { name: 'Delete template Logo slide' }).click();
   await expect(picker(page2).getByText('None yet.')).toBeVisible();
@@ -353,7 +353,7 @@ test('broken user templates are listed but cannot be used', async ({ page, start
   await page.goto(deck.url);
   await page.getByRole('button', { name: 'Create deck' }).click();
   await waitForPreview(page);
-  await page.getByRole('button', { name: '+ Slide' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
   const mine = picker(page).getByRole('region', { name: 'My templates' });
   await expect(mine.getByRole('button', { name: 'Two', exact: true })).toBeDisabled();
   await mine.getByRole('button', { name: 'Fine', exact: true }).click();

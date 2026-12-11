@@ -127,7 +127,7 @@ test('import an SVG, animate its groups, preview and play', async ({ page, start
   const h1 = present(page).locator('h1');
   await expect(h1).toHaveCSS('opacity', '1');
   await page.getByRole('tab', { name: 'Animate' }).click();
-  await page.getByRole('button', { name: '▶ Play slide' }).click();
+  await page.getByRole('button', { name: 'Play slide' }).click();
   const html = preview(page).locator('html');
   await expect(html).toHaveClass(/ss-playing/);
   await expect(h1).toHaveCSS('opacity', '0');
@@ -142,9 +142,9 @@ test('import an SVG, animate its groups, preview and play', async ({ page, start
       { timeout: 10_000, intervals: [100] },
     )
     .toBe('1 true');
-  await expect(page.getByRole('button', { name: '■ Stop' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
   await expect(html).not.toHaveClass(/ss-playing/, { timeout: 15_000 });
-  await expect(page.getByRole('button', { name: '▶ Play slide' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play slide' })).toBeVisible();
 
   // Undo: back to a native fade, then no animation, then no SVG.
   const undo = page.getByRole('button', { name: 'Undo' });

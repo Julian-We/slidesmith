@@ -1,4 +1,31 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  Check,
+  ChevronDown,
+  CodeXml,
+  FileCode,
+  Image as ImageIcon,
+  ImagePlus,
+  Monitor,
+  Moon,
+  PanelRight,
+  Palette,
+  Play,
+  Redo2,
+  Sigma,
+  SquareCode,
+  Sun,
+  Type,
+  Undo2,
+  type LucideIcon,
+} from 'lucide-react';
+import { IconButton } from '../ui/IconButton';
+import {
+  getAppearance,
+  onAppearanceChange,
+  setAppearance,
+  type Appearance,
+} from '../ui/appearance';
 import { REVEAL_THEMES } from '@slidesmith/deck-core';
 import type { SaveState, SessionSnapshot } from '../session/DeckSession';
 import { ShapeMenu, type ShapeTool } from './ShapeMenu';
@@ -48,7 +75,7 @@ export function Toolbar(props: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
   return (
     <header className="topbar">
-      <strong className="brand">slidesmith</strong>
+      <AppMenu />
       <span className="deck-title" title={snap.deckStatus?.hostPath}>
         {snap.title || 'Untitled'}
       </span>
@@ -56,40 +83,41 @@ export function Toolbar(props: Props) {
         {SAVE_LABELS[snap.saveState]}
       </span>
       <div className="spacer" />
-      <button
-        type="button"
+      <IconButton
+        icon={Undo2}
+        label="Undo"
+        shortcut={`${mod}Z`}
         onClick={props.onUndo}
         disabled={!snap.canUndo}
-        title={`Undo (${mod}Z)`}
-      >
-        Undo
-      </button>
-      <button
-        type="button"
+      />
+      <IconButton
+        icon={Redo2}
+        label="Redo"
+        shortcut={isMac ? '⇧⌘Z' : 'Ctrl+Y'}
         onClick={props.onRedo}
         disabled={!snap.canRedo}
-        title={`Redo (${isMac ? '⇧⌘Z' : 'Ctrl+Y'})`}
-      >
-        Redo
-      </button>
+      />
       <span className="divider" />
-      <button type="button" onClick={props.onTextBox} disabled={snap.readOnly}>
-        Text box
-      </button>
+      <IconButton
+        icon={Type}
+        label="Text box"
+        detail="Add a text box"
+        onClick={props.onTextBox}
+        disabled={snap.readOnly}
+      />
       <ShapeMenu
         disabled={snap.readOnly}
         active={props.shapeTool}
         onTool={props.onShape}
         onCancel={props.onCancelShape}
       />
-      <button
-        type="button"
+      <IconButton
+        icon={ImageIcon}
+        label="Image"
+        detail="Add images (or drop / paste them onto the slide)"
         onClick={() => fileInput.current?.click()}
         disabled={snap.readOnly}
-        title="Add images (or drop / paste them onto the slide)"
-      >
-        Image
-      </button>
+      />
       <input
         ref={fileInput}
         type="file"
@@ -104,36 +132,33 @@ export function Toolbar(props: Props) {
         }}
       />
       {tm && (
-        <button
-          type="button"
+        <IconButton
+          icon={ImagePlus}
+          label="Image placeholder"
+          detail="An empty picture box: double-click it in a slide made from this template to add a picture"
           onClick={props.onImagePlaceholder}
           disabled={snap.readOnly}
-          title="An empty picture box: double-click it in a slide made from this template to add a picture"
-        >
-          Image placeholder
-        </button>
+        />
       )}
-      <button
-        type="button"
+      <IconButton
+        icon={CodeXml}
+        label="Code"
+        detail="Add a code block (syntax highlighted)"
         onClick={props.onCode}
         disabled={snap.readOnly}
-        title="Add a code block (syntax highlighted)"
-      >
-        Code
-      </button>
-      <button
-        type="button"
+      />
+      <IconButton
+        icon={Sigma}
+        label="Math"
+        detail="Add an equation (LaTeX). Inline math: type $x^2$ in any text."
         onClick={props.onMath}
         disabled={snap.readOnly}
-        title="Add an equation (LaTeX). Inline math: type $x^2$ in any text."
-      >
-        Math
-      </button>
+      />
       <span className="divider" />
       {!tm && (
         <>
           <label className="theme-field" title="reveal.js theme (undoable)">
-            <span>Theme</span>
+            <span className="sr-only">Theme</span>
             <select
               value={snap.theme ?? ''}
               disabled={snap.readOnly}
@@ -151,56 +176,119 @@ export function Toolbar(props: Props) {
               ))}
             </select>
           </label>
-          <button
-            type="button"
+          <IconButton
+            icon={Palette}
+            label="Design…"
+            detail="Design the theme: colours, fonts, text sizes, background"
             onClick={() => props.onTogglePanel('theme')}
             aria-pressed={panel === 'theme'}
-            title="Design the theme: colours, fonts, text sizes, background"
-          >
-            Design…
-          </button>
-          <button
-            type="button"
+          />
+          <IconButton
+            icon={FileCode}
+            label="Custom CSS"
+            detail="Edit theme/custom.css"
             onClick={() => props.onTogglePanel('css')}
             aria-pressed={panel === 'css'}
-          >
-            Custom CSS
-          </button>
+          />
+          <span className="divider" />
         </>
       )}
-      <span className="divider" />
-      <button
-        type="button"
+      <IconButton
+        icon={SquareCode}
+        label="Edit HTML"
+        detail="Edit this slide's HTML"
         onClick={() => props.onTogglePanel('html')}
         aria-pressed={panel === 'html'}
-      >
-        Edit HTML
-      </button>
-      <button
-        type="button"
+      />
+      <IconButton
+        icon={PanelRight}
+        label="Inspector"
+        detail="Design, animation, layers and deck setup (right sidebar)"
         onClick={props.onToggleInspector}
         aria-pressed={props.inspectorOpen && !panel}
-        title="Design, animation, layers and deck setup (right sidebar)"
-      >
-        Inspector
-      </button>
+      />
       {!tm && (
         <>
           <ExportMenu onExport={props.onExport} />
-          <button
-            type="button"
-            className="primary"
-            onClick={props.onPresent}
-            title={
+          <IconButton
+            icon={Play}
+            label="Present"
+            showLabel
+            className="primary present"
+            detail={
               snap.plugins.notes
                 ? 'Present from this slide (press S for the speaker view)'
                 : 'Present from this slide'
             }
-          >
-            Present
-          </button>
+            onClick={props.onPresent}
+          />
         </>
       )}
     </header>
+  );
+}
+
+const APPEARANCES: { value: Appearance; label: string; icon: LucideIcon }[] = [
+  { value: 'system', label: 'System', icon: Monitor },
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'dark', label: 'Dark', icon: Moon },
+];
+
+/** The "slidesmith" name opens the app menu: appearance (later also keyboard shortcuts). */
+function AppMenu() {
+  const [open, setOpen] = useState(false);
+  const appearance = useSyncExternalStore(onAppearanceChange, getAppearance);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', key);
+    };
+  }, [open]);
+  return (
+    <div className="menu-anchor" ref={root}>
+      <button
+        type="button"
+        className="brand"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        slidesmith
+        <ChevronDown size={14} strokeWidth={1.75} aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="menu app-menu" role="menu" aria-label="slidesmith">
+          <div role="group" aria-labelledby="app-menu-appearance">
+            <h4 id="app-menu-appearance">Appearance</h4>
+            {APPEARANCES.map(({ value, label, icon: Icon }) => (
+              <button
+                key={value}
+                type="button"
+                role="menuitemradio"
+                aria-checked={appearance === value}
+                onClick={() => {
+                  setAppearance(value);
+                  setOpen(false);
+                }}
+              >
+                <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+                <span>{label}</span>
+                {appearance === value && (
+                  <Check size={14} strokeWidth={2} aria-hidden="true" className="check" />
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

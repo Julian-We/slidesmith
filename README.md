@@ -29,10 +29,10 @@ slidesmith ~/talks/my-deck   # first run builds the Docker image (a few minutes)
    deck**: `index.html`, `lib/`, `assets/` and `theme/custom.css` appear in the folder.
 2. Double-click text on the slide to edit it; drag things to move them, the handles resize and
    rotate. Everything is saved to `index.html` as you go (the toolbar says "Saved").
-3. Add slides with **+ Slide** (pick a template), pictures with **Image** (or drop them on the
-   slide), and **Shape ▾**, **Code** or **Math** from the toolbar. The slide list on the left
-   shows thumbnails; the buttons above it switch to titles only. Drag slides there to reorder
-   them.
+3. Add slides with **New slide** under the slide list (pick a template), pictures with **Image**
+   (or drop them on the slide), and **Shape**, **Code** or **Math** from the toolbar. The toolbar
+   buttons are icons: hover one (or tab to it) to see its name. The slide list on the left shows
+   thumbnails; the buttons above it switch to titles only. Drag slides there to reorder them.
 4. **Present** shows the deck from the current slide; press **S** there for the speaker view.
 5. Press **Ctrl+C** in the terminal when you're done. The folder is a normal reveal.js deck: open
    `index.html` in a browser, even without slidesmith and offline.
@@ -70,6 +70,12 @@ change, e.g. after `git pull`), `--version`, `--help`.
 | Slide list: `⌥`+arrows, `Delete`   | Move the slide (up, down, into or out of a stack), delete it |
 | While presenting: `S`, `F`, `Esc`  | Speaker view, full screen, overview (reveal.js)              |
 
+### Appearance
+
+Click the **slidesmith** name at the left of the toolbar → Appearance: **System** (follows your
+computer's light/dark setting, the default), **Light** or **Dark**. The choice is remembered in the
+browser. It only changes the editor; slides, thumbnails, exports and the PDF look the same.
+
 ### The inspector
 
 The sidebar on the right (toggle: "Inspector" in the toolbar) has five tabs:
@@ -78,7 +84,7 @@ The sidebar on the right (toggle: "Inspector" in the toolbar) has five tabs:
   duplicate, delete, and alt text for images.
 - **Animate**: _Object_ sets the selected element's fragment effect, the SVG animations of a
   selected SVG, and shows the slide's build order; _Slide_ has "Auto-animate from previous slide"
-  and the slide's transition. "▶ Play slide" plays all steps of the slide.
+  and the slide's transition. "Play slide" plays all steps of the slide.
 - **Layers**: the slide's elements from front to back. Click one to select it; drag or use the
   arrows to change what is drawn on top. With an SVG selected, its named groups are listed below.
 - **Setup**: the slide size (16:9, 16:10, 4:3, A4 landscape, 1:1, portrait 9:16 or custom;
@@ -112,7 +118,7 @@ each element on its own line (text inside paragraphs and code stays as it is).
 
 ### Templates and themes
 
-- **New slides** come from a template: "+ Slide" (or "Add slide after" / "Add vertical slide below"
+- **New slides** come from a template: "New slide" (or "Add slide after" / "Add vertical slide below"
   in a slide's ⋯ menu) opens a picker with previews in your deck's theme. Grey text on a new
   slide is a _placeholder_: double-click it and type. Unfilled placeholders don't show when you
   present. Double-click an image box (or drop an image onto it) to fill it.
@@ -231,7 +237,7 @@ slide" is on, the groups morph from one slide to the next (both directions). **D
 state** (slide ⋯ menu or Animate tab) adds a copy of the slide that shows how its animations end,
 without the steps, with auto-animate on — a good start for the next step of a figure.
 
-▶ next to a step previews it; "▶ Play slide" plays the whole slide (including the morph from the
+▶ next to a step previews it; "Play slide" plays the whole slide (including the morph from the
 previous slide). The animations are stored in
 `index.html` (a small JSON block per slide) and play in any browser without slidesmith through
 the bundled `lib/svg-anim/svg-anim.js` plugin. For decks not made by slidesmith, slidesmith asks
@@ -239,7 +245,7 @@ once to add that plugin to `Reveal.initialize({...})`.
 
 ### Shapes and drawing
 
-**Shape ▾** in the toolbar adds rectangles (also rounded), squircles, ellipses, triangles,
+**Shape** in the toolbar adds rectangles (also rounded), squircles, ellipses, triangles,
 polygons, stars, lines, arrows and curved arrows, or draws with the **Pen** or **Freehand**. Pick
 one, then drag on the slide (Shift: square / 45° lines) or just click for a default size; Esc
 cancels.
@@ -265,7 +271,7 @@ slidesmith.
 
 ### Annotations and scale bars
 
-The **Annotate** part of Shape ▾ has shapes for marking up figures:
+The **Annotate** part of the Shape menu has shapes for marking up figures:
 
 - **Curly brace / square bracket**: drag a box; Design → Shape sets the kind (curly, square, round)
   and the side it points to. Drag the orange handle to move a curly brace's tip. Double-click to
@@ -312,7 +318,7 @@ One request runs at a time and can be cancelled.
   instruction. The proposal replaces the editor until you accept or reject it.
 - **SVG animations** (Animate tab with an SVG selected → ✨ Suggest animation…): e.g. "make the
   PGCs migrate along the gut to the left one by one". Claude proposes the complete step list for
-  that SVG (and new motion paths if needed); ▶ Play slide previews it before you accept.
+  that SVG (and new motion paths if needed); Play slide previews it before you accept.
 
 The model is Opus 5.5 by default; the ✨ AI tab switches to Sonnet 5.5 or Haiku 5.5 (remembered
 in the browser, like the recent instructions).
@@ -327,7 +333,7 @@ changed.
 ### Export
 
 The deck folder itself already opens offline (`index.html` loads reveal.js from its own `lib/`).
-To pass a deck on, use **Export ▾** in the toolbar. The deck itself is never changed:
+To pass a deck on, use **Export** in the toolbar. The deck itself is never changed:
 
 - **Offline folder (.zip)**: one folder with `index.html`, the `lib/` files, theme CSS and assets
   the deck uses. Unused assets and the originals of converted TIFF/PDF files are left out. Decks
@@ -422,3 +428,5 @@ npm run docker:build && npm run test:launcher
 
 GitHub Actions (`.github/workflows/ci.yml`) runs all of these on Ubuntu for every push and pull
 request.
+
+The editor's icons are from [Lucide](https://lucide.dev) (`lucide-react`, ISC licence).

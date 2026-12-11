@@ -1,3 +1,5 @@
+import { ArrowDown, ArrowUp, Play, X } from 'lucide-react';
+import { IconButton } from '../../ui/IconButton';
 import { AiAnimSuggest } from '../ai/AiAnimSuggest';
 import { useEffect, useState } from 'react';
 import {
@@ -581,44 +583,36 @@ export function SvgAnimPanel(props: Props) {
                     {step.each && <span className="muted"> · one by one</span>}
                   </button>
                   <span className="layer-actions">
-                    <button
-                      type="button"
+                    <IconButton
+                      icon={Play}
                       className="icon"
-                      aria-label={`Preview: ${label}`}
-                      title={runId ? 'Preview' : 'Native fragment: shown in Play slide'}
+                      label={`Preview: ${label}`}
+                      detail={runId ? 'Preview' : 'Native fragment: shown in Play slide'}
                       disabled={!runId || actions.playing}
                       onClick={() => runId && actions.previewRun(runId)}
-                    >
-                      ▶
-                    </button>
+                    />
                     {!readOnly && !error && (
                       <>
-                        <button
-                          type="button"
+                        <IconButton
+                          icon={ArrowUp}
                           className="icon"
-                          aria-label={`Earlier: ${label}`}
+                          label={`Earlier: ${label}`}
                           disabled={i === 0}
                           onClick={() => session.moveAnimStep(section, step.id, -1)}
-                        >
-                          ↑
-                        </button>
-                        <button
-                          type="button"
+                        />
+                        <IconButton
+                          icon={ArrowDown}
                           className="icon"
-                          aria-label={`Later: ${label}`}
+                          label={`Later: ${label}`}
                           disabled={i === items.length - 1}
                           onClick={() => session.moveAnimStep(section, step.id, 1)}
-                        >
-                          ↓
-                        </button>
-                        <button
-                          type="button"
+                        />
+                        <IconButton
+                          icon={X}
                           className="icon"
-                          aria-label={`Delete: ${label}`}
+                          label={`Delete: ${label}`}
                           onClick={() => session.removeAnimStep(section, step.id)}
-                        >
-                          ✕
-                        </button>
+                        />
                       </>
                     )}
                   </span>

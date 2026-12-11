@@ -40,7 +40,7 @@ async function openPrint(
   page: Page,
   opts: { perStep?: boolean; notes?: boolean } = {},
 ): Promise<Page> {
-  await page.getByRole('button', { name: 'Export ▾' }).click();
+  await page.getByRole('button', { name: 'Export' }).click();
   await page.getByRole('menuitem', { name: /PDF \(print\)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Export PDF' });
   await dialog.getByLabel(opts.perStep ? /One page per build step/ : /One page per slide/).check();
@@ -146,7 +146,7 @@ test('one page per build step, with speaker notes', async ({ page, startDeck }) 
   });
 
   // The options are remembered for the next time.
-  await page.getByRole('button', { name: 'Export ▾' }).click();
+  await page.getByRole('button', { name: 'Export' }).click();
   await page.getByRole('menuitem', { name: /PDF \(print\)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Export PDF' });
   await expect(dialog.getByLabel(/One page per build step/)).toBeChecked();

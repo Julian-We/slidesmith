@@ -1,3 +1,6 @@
+import { Sparkles } from 'lucide-react';
+import { Play, Square } from 'lucide-react';
+import { IconButton } from '../ui/IconButton';
 import { useState } from 'react';
 import { originalSvgId, slidePath } from '@slidesmith/deck-core';
 import { LOOP_LABELS, TRIGGER_LABELS, TYPE_LABELS } from './inspector/SvgAnimPanel';
@@ -32,7 +35,9 @@ export function SuggestionBar({ onPlay, playing, onStop }: Props) {
   return (
     <div className="suggestion-bar" role="region" aria-label="AI suggestion">
       <div className="suggestion-row">
-        <strong className="suggestion-title">✨ {label}</strong>
+        <strong className="suggestion-title">
+          <Sparkles size={14} strokeWidth={1.75} className="sparkle" aria-hidden /> {label}
+        </strong>
         {state.showingOriginal && <span className="muted small">(showing the original)</span>}
         <div className="spacer" />
         <button
@@ -44,13 +49,13 @@ export function SuggestionBar({ onPlay, playing, onStop }: Props) {
           Show original
         </button>
         {p.kind === 'anim' && (
-          <button
-            type="button"
+          <IconButton
+            icon={playing ? Square : Play}
+            label={playing ? 'Stop' : 'Play slide'}
+            showLabel
             onClick={playing ? onStop : onPlay}
             disabled={busy || state.showingOriginal}
-          >
-            {playing ? '■ Stop' : '▶ Play slide'}
-          </button>
+          />
         )}
         <button type="button" onClick={() => ai.reject()}>
           Reject

@@ -1,3 +1,5 @@
+import { Bold, Italic, List } from 'lucide-react';
+import { IconButton } from '../ui/IconButton';
 import { useEffect, useRef, useState } from 'react';
 import { cleanEditedHtml, findNotes, NODE_ID_ATTR, slidePath } from '@slidesmith/deck-core';
 import type { DeckSession } from '../session/DeckSession';
@@ -151,36 +153,27 @@ export function NotesPane({
         {!collapsed && <span className="muted small">{label}</span>}
         {!collapsed && kind !== 'attribute' && kind !== 'multiple' && editable && (
           <span className="notes-format">
-            <button
-              type="button"
+            <IconButton
+              icon={Bold}
               className="icon"
-              title="Bold"
-              aria-label="Bold"
+              label="Bold"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => format('bold')}
-            >
-              <b>B</b>
-            </button>
-            <button
-              type="button"
+            />
+            <IconButton
+              icon={Italic}
               className="icon"
-              title="Italic"
-              aria-label="Italic"
+              label="Italic"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => format('italic')}
-            >
-              <i>I</i>
-            </button>
-            <button
-              type="button"
+            />
+            <IconButton
+              icon={List}
               className="icon"
-              title="Bullet list"
-              aria-label="Bullet list"
+              label="Bullet list"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => format('insertUnorderedList')}
-            >
-              •
-            </button>
+            />
           </span>
         )}
         {!collapsed && kind !== 'multiple' && (

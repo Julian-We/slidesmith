@@ -1,3 +1,5 @@
+import { X } from 'lucide-react';
+import { IconButton } from '../../ui/IconButton';
 import { useEffect, useRef, useState } from 'react';
 import {
   getSlideNumberStyle,
@@ -265,19 +267,17 @@ function SlideSettings({ session, section, readOnly, onError }: Props) {
             }}
           />
           {stored && (
-            <button
-              type="button"
+            <IconButton
+              icon={X}
               className="icon"
-              aria-label="Remove background colour"
-              title="Remove background colour"
+              label="Remove background colour"
+              detail="Remove background colour"
               disabled={readOnly}
               onClick={() => {
                 setColor('');
                 commitColor('');
               }}
-            >
-              ×
-            </button>
+            />
           )}
         </span>
       </div>
@@ -292,11 +292,11 @@ function SlideSettings({ session, section, readOnly, onError }: Props) {
               <span className="muted small ellipsis" title={image}>
                 {decodeURIComponent(image.split('/').pop() ?? image)}
               </span>
-              <button
-                type="button"
+              <IconButton
+                icon={X}
                 className="icon"
-                aria-label="Remove background image"
-                title="Remove background image"
+                label="Remove background image"
+                detail="Remove background image"
                 disabled={readOnly}
                 onClick={() =>
                   setAttrs(
@@ -304,9 +304,7 @@ function SlideSettings({ session, section, readOnly, onError }: Props) {
                     'Remove background image',
                   )
                 }
-              >
-                ×
-              </button>
+              />
             </>
           )}
         </span>

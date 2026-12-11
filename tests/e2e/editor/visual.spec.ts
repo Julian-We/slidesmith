@@ -409,8 +409,9 @@ test('images via picker, drop and paste land in assets/', async ({
     });
   await expect.poll(() => deck.read()).toContain('src="assets/dropped.png"');
   const dropped = styleOf(deck.read(), '#one > img[src="assets/dropped.png"]');
-  expect(Math.abs(px(dropped.left) - 250)).toBeLessThanOrEqual(1);
-  expect(Math.abs(px(dropped.top) - 250)).toBeLessThanOrEqual(1);
+  // Event coordinates are whole screen pixels (about 3 canvas px at the test window's scale).
+  expect(Math.abs(px(dropped.left) - 250)).toBeLessThanOrEqual(3);
+  expect(Math.abs(px(dropped.top) - 250)).toBeLessThanOrEqual(3);
 
   // Paste (a synthetic clipboard event; manual check in Firefox/Safari).
   test.skip(browserName !== 'chromium', 'only Chromium accepts files in a synthetic paste event');

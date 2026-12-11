@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { css } from '@codemirror/lang-css';
 import { Transaction } from '@codemirror/state';
 import { EditorView, basicSetup } from 'codemirror';
+import { appearanceTheme } from '../ui/codemirror-theme';
 import { api, ApiError } from '../api';
 
 interface Props {
@@ -79,6 +80,7 @@ export default function CssEditor({ readOnly, hasLink, onAddLink, onSaved, onClo
           parent: host.current!,
           extensions: [
             basicSetup,
+            appearanceTheme(),
             css(),
             EditorView.lineWrapping,
             EditorView.editable.of(!readOnly),

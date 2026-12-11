@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, Download } from 'lucide-react';
+import { IconButton } from '../ui/IconButton';
 import type { ExportWarning, ExportWarningKind, PrintOptions } from '@slidesmith/deck-core';
 import {
   buildExport,
@@ -35,15 +37,16 @@ export function ExportMenu({ onExport }: { onExport: (kind: ExportKind) => void 
   };
   return (
     <div className="menu-anchor" ref={root}>
-      <button
-        type="button"
+      <IconButton
+        icon={Download}
+        trailing={ChevronDown}
+        label="Export"
+        showLabel
+        detail="Export the deck to open without slidesmith"
         aria-haspopup="menu"
         aria-expanded={open}
-        title="Export the deck to open without slidesmith"
         onClick={() => setOpen(!open)}
-      >
-        Export ▾
-      </button>
+      />
       {open && (
         <div className="menu export-menu" role="menu" aria-label="Export">
           <button type="button" role="menuitem" onClick={() => pick('folder')}>

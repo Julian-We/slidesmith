@@ -1,3 +1,5 @@
+import { Play, Square } from 'lucide-react';
+import { IconButton } from '../../ui/IconButton';
 import { useRef } from 'react';
 import {
   FRAGMENT_EFFECTS,
@@ -198,19 +200,23 @@ export function AnimateTab(props: Props) {
     <>
       <div className="play-row">
         {anim.playing ? (
-          <button type="button" className="small" onClick={anim.stopPlaying}>
-            ■ Stop
-          </button>
+          <IconButton
+            icon={Square}
+            label="Stop"
+            showLabel
+            className="small"
+            onClick={anim.stopPlaying}
+          />
         ) : (
-          <button
-            type="button"
+          <IconButton
+            icon={Play}
+            label="Play slide"
+            showLabel
             className="small"
             disabled={!section}
-            title="Play the slide's build steps and animations"
+            detail="Play the slide's build steps and animations"
             onClick={anim.playSlide}
-          >
-            ▶ Play slide
-          </button>
+          />
         )}
       </div>
       <div className="segmented" role="group" aria-label="Animate">

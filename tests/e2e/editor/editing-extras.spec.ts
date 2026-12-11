@@ -39,7 +39,7 @@ async function newDeck(page: Page, startDeck: () => Promise<DeckServer>) {
 /** Insert a rectangle (320×200) centred on canvas point (x, y). */
 async function addRect(page: Page, x: number, y: number) {
   const at = await canvas(page);
-  await page.getByRole('button', { name: 'Shape ▾' }).click();
+  await page.getByRole('button', { name: 'Shape' }).click();
   await page.getByRole('menuitem', { name: 'Rectangle', exact: true }).click();
   await page.mouse.click(at(x, y).x, at(x, y).y);
 }
@@ -56,6 +56,9 @@ test('Option/Alt-drag duplicates; Shift keeps the aspect ratio', async ({ page, 
   const deck = await newDeck(page, startDeck);
   await addRect(page, 500, 400);
   await expect.poll(() => deck.shapes().length).toBe(1);
+  // About 340 (centred on the click); exact values depend on where screen pixels fall.
+  const left0 = num(deck.shapes()[0]!.getAttribute('style'), 'left');
+  expect(Math.abs(left0 - 340)).toBeLessThanOrEqual(3);
   const at = await canvas(page);
 
   // Alt-drag: the original stays, the copy lands where it was dropped and is selected.
@@ -64,8 +67,9 @@ test('Option/Alt-drag duplicates; Shift keeps the aspect ratio', async ({ page, 
   await page.keyboard.up('Alt');
   await expect.poll(() => deck.shapes().length).toBe(2);
   const [orig, copy] = deck.shapes();
-  expect(num(orig!.getAttribute('style'), 'left')).toBe(340);
-  expect(Math.abs(num(copy!.getAttribute('style'), 'left') - 640)).toBeLessThanOrEqual(2);
+  expect(num(orig!.getAttribute('style'), 'left')).toBe(left0);
+  // One screen pixel is about 3 canvas px at the test window's slide scale.
+  expect(Math.abs(num(copy!.getAttribute('style'), 'left') - (left0 + 300))).toBeLessThanOrEqual(3);
   expect(copy!.querySelector('svg')!.getAttribute('data-ss-svg')).not.toBe(
     orig!.querySelector('svg')!.getAttribute('data-ss-svg'),
   );
@@ -101,20 +105,21 @@ test('number fields apply arrow steps at once (one undo step); shape handles com
   const deck = await newDeck(page, startDeck);
   await addRect(page, 500, 400);
   await expect.poll(() => deck.shapes().length).toBe(1);
+  const left0 = num(deck.shapes()[0]!.getAttribute('style'), 'left');
   const x = page.getByLabel('X', { exact: true });
   await x.focus();
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('ArrowUp');
-  await expect.poll(() => num(deck.shapes()[0]!.getAttribute('style'), 'left')).toBe(343);
+  await expect.poll(() => num(deck.shapes()[0]!.getAttribute('style'), 'left')).toBe(left0 + 3);
   await expect(x).toBeFocused();
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect.poll(() => num(deck.shapes()[0]!.getAttribute('style'), 'left')).toBe(340);
+  await expect.poll(() => num(deck.shapes()[0]!.getAttribute('style'), 'left')).toBe(left0);
   // Typing still waits for Enter (Undo cleared the selection).
   await present(page).locator('[data-ss-shape]').click();
   await x.fill('400');
   await page.waitForTimeout(300);
-  expect(num(deck.shapes()[0]!.getAttribute('style'), 'left')).toBe(340);
+  expect(num(deck.shapes()[0]!.getAttribute('style'), 'left')).toBe(left0);
   await x.press('Enter');
   await expect.poll(() => num(deck.shapes()[0]!.getAttribute('style'), 'left')).toBe(400);
 

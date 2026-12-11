@@ -1,3 +1,5 @@
+import { X } from 'lucide-react';
+import { IconButton } from '../../ui/IconButton';
 import type { AiKind, AiSession, AiState } from '../../session/AiSession';
 
 /** "Asking Claude…" with Cancel, or the last error of this kind of request. */
@@ -16,15 +18,13 @@ export function AiProgress({ ai, state, kind }: { ai: AiSession; state: AiState;
       {state.error?.kind === kind && (
         <div className="ai-error" role="alert">
           <span>{state.error.message}</span>
-          <button
-            type="button"
+          <IconButton
+            icon={X}
             className="icon"
-            aria-label="Dismiss"
-            title="Dismiss"
+            label="Dismiss"
+            detail="Dismiss"
             onClick={() => ai.dismissError()}
-          >
-            ×
-          </button>
+          />
         </div>
       )}
     </>

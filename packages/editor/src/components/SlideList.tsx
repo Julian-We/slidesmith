@@ -3,6 +3,8 @@ import { dropTarget, getSlideAt, keyboardMoveTarget, type MoveTarget } from '@sl
 import type { SlideThumbnails } from '../preview/SlideThumbnails';
 import type { DeckSession, SlideItem } from '../session/DeckSession';
 import { SlideThumb } from './SlideThumb';
+import { Ellipsis, LayoutList, List, Plus } from 'lucide-react';
+import { IconButton } from '../ui/IconButton';
 
 interface Props {
   session: DeckSession;
@@ -193,30 +195,18 @@ export function SlideList({
   return (
     <nav className={`slide-list${showThumbs ? ' thumbs' : ''}`} aria-label="Slides">
       <div className="slide-list-mode" role="group" aria-label="Slide list view">
-        <button
-          type="button"
+        <IconButton
+          icon={LayoutList}
+          label="Thumbnails"
           aria-pressed={mode === 'thumbs'}
-          title="Thumbnails"
-          aria-label="Thumbnails"
           onClick={() => changeMode('thumbs')}
-        >
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-            <rect x="1" y="2" width="6" height="4" rx="1" />
-            <rect x="1" y="10" width="6" height="4" rx="1" />
-            <path d="M9 4h6M9 12h6" />
-          </svg>
-        </button>
-        <button
-          type="button"
+        />
+        <IconButton
+          icon={List}
+          label="List"
           aria-pressed={mode === 'list'}
-          title="List"
-          aria-label="List"
           onClick={() => changeMode('list')}
-        >
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-            <path d="M1 3h14M1 8h14M1 13h14" />
-          </svg>
-        </button>
+        />
       </div>
       <ol ref={listRef}>
         {slides.map((s, i) => {
@@ -289,16 +279,14 @@ export function SlideList({
                   )}
                 </button>
                 {!readOnly && (
-                  <button
-                    type="button"
+                  <IconButton
+                    icon={Ellipsis}
+                    label={`Slide ${number} actions`}
                     className="row-menu-button"
-                    aria-label={`Slide ${number} actions`}
                     aria-haspopup="menu"
                     aria-expanded={menu === s.key}
                     onClick={() => setMenu(menu === s.key ? null : s.key)}
-                  >
-                    ⋯
-                  </button>
+                  />
                 )}
               </div>
               {menu === s.key && (
@@ -394,13 +382,14 @@ export function SlideList({
         )}
       </ol>
       {!readOnly && (
-        <button
-          type="button"
+        <IconButton
+          icon={Plus}
+          label="New slide"
+          showLabel
           className="add-slide"
+          detail="Add a slide after the current one (pick a template)"
           onClick={() => onAddSlide({ after: [currentPath[0] ?? slides.length - 1] })}
-        >
-          + Slide
-        </button>
+        />
       )}
     </nav>
   );

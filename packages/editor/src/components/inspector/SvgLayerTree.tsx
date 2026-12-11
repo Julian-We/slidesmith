@@ -1,3 +1,5 @@
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { IconButton } from '../../ui/IconButton';
 import { useState } from 'react';
 import { svgLayerTree, type SvgLayer } from '@slidesmith/deck-core';
 
@@ -56,14 +58,12 @@ function Node(props: {
     >
       <div className={`svg-layer-row${selected === layer.id ? ' selected' : ''}`}>
         {expandable ? (
-          <button
-            type="button"
+          <IconButton
+            icon={open ? ChevronDown : ChevronRight}
             className="icon tree-toggle"
-            aria-label={`${open ? 'Collapse' : 'Expand'} ${layer.name}`}
+            label={`${open ? 'Collapse' : 'Expand'} ${layer.name}`}
             onClick={() => setOpen(!open)}
-          >
-            {open ? '▾' : '▸'}
-          </button>
+          />
         ) : (
           <span className="tree-toggle" />
         )}

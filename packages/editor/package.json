@@ -12,8 +12,12 @@
   "dependencies": {
     "@codemirror/lang-css": "6.3.1",
     "@codemirror/lang-html": "6.4.12",
+    "@codemirror/language": "6.13.1",
     "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
+    "@lezer/highlight": "1.2.5",
     "codemirror": "6.0.2",
+    "lucide-react": "1.90.0",
     "moveable": "0.53.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

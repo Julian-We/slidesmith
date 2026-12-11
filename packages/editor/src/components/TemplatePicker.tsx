@@ -1,3 +1,5 @@
+import { X } from 'lucide-react';
+import { IconButton } from '../ui/IconButton';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { instantiateTemplate, parseTemplate } from '@slidesmith/deck-core';
 import { api } from '../api';
@@ -229,15 +231,12 @@ export function TemplatePicker({
                 </button>
               )}
               {item.source === 'user' && (
-                <button
-                  type="button"
+                <IconButton
+                  icon={X}
                   className="tpl-delete"
-                  aria-label={`Delete template ${item.name}`}
-                  title="Delete template"
+                  label={`Delete template ${item.name}`}
                   onClick={() => void remove(item)}
-                >
-                  ×
-                </button>
+                />
               )}
             </div>
           ))}

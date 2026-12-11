@@ -1,3 +1,4 @@
+import { Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { AiProgress } from './AiStatus';
 import { useAi } from './context';
@@ -25,7 +26,8 @@ export function AiAnimSuggest({ svg, disabled, withSvgAnim }: Props) {
     <div className="ai-anim">
       {!open ? (
         <button type="button" className="small" disabled={off} onClick={() => setOpen(true)}>
-          ✨ Suggest animation…
+          <Sparkles size={14} strokeWidth={1.75} className="sparkle" aria-hidden /> Suggest
+          animation…
         </button>
       ) : (
         <>

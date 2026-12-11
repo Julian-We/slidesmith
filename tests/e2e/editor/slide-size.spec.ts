@@ -134,7 +134,7 @@ test('create a deck at 4:3; templates are previewed and inserted at that size', 
   expect(deck.read()).toContain('width: 1440,');
   await expect.poll(() => canvas(page)).toBe('1440x1080');
 
-  await page.getByRole('button', { name: '+ Slide' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
   const picker = page.getByRole('dialog', { name: 'New slide' });
   const thumb = picker.getByRole('button', { name: 'Title', exact: true }).locator('.tpl-thumb');
   const box = await thumb.boundingBox();
@@ -165,7 +165,7 @@ test('PDF pages have the slide size', async ({ page, startDeck, browserName }) =
   });
   await page.goto(deck.url);
   await waitForPreview(page);
-  await page.getByRole('button', { name: 'Export ▾' }).click();
+  await page.getByRole('button', { name: 'Export' }).click();
   await page.getByRole('menuitem', { name: /PDF \(print\)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Export PDF' });
   const popup = page.waitForEvent('popup');

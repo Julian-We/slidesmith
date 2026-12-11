@@ -1,3 +1,4 @@
+import { Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { NotesAction } from '../../session/AiSession';
 import { AiProgress } from './AiStatus';
@@ -48,7 +49,7 @@ export function AiNotesMenu({ hasNotes, disabled }: { hasNotes: boolean; disable
           setOpen((o) => !o);
         }}
       >
-        ✨ AI
+        <Sparkles size={14} strokeWidth={1.75} className="sparkle" aria-hidden /> AI
       </button>
       {open && (
         <div
@@ -121,7 +122,10 @@ export function AiNotesProposal({ section }: { section: Element | null }) {
       {p && (
         <div className="notes-proposal" role="region" aria-label="Suggested notes">
           <div className="suggestion-row">
-            <strong className="small">✨ Suggested notes</strong>
+            <strong className="small">
+              <Sparkles size={14} strokeWidth={1.75} className="sparkle" aria-hidden /> Suggested
+              notes
+            </strong>
             <div className="spacer" />
             <button type="button" onClick={() => ai.reject()}>
               Reject

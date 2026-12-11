@@ -35,7 +35,7 @@ test('edit a copy of a built-in: autosaved template, placeholders, undo, Done', 
   const file = join(deck.templatesDir, 'Title-copy.html');
   const tpl = () => (existsSync(file) ? readFileSync(file, 'utf8') : '');
 
-  await page.getByRole('button', { name: '+ Slide' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
   await picker(page)
     .getByRole('button', { name: 'Edit a copy of template Title', exact: true })
     .click();
@@ -44,7 +44,7 @@ test('edit a copy of a built-in: autosaved template, placeholders, undo, Done', 
   await expect.poll(tpl).toContain('data-template-name="Title (copy)"');
   // Only the template; deck-only tools are gone.
   await expect(slideRows(page)).toHaveCount(1);
-  await expect(page.getByRole('button', { name: '+ Slide' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'New slide' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Present', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Design…' })).toHaveCount(0);
 
@@ -83,7 +83,7 @@ test('edit a copy of a built-in: autosaved template, placeholders, undo, Done', 
   expect(deck.read()).toBe(index);
 
   // The edited template inserts with its new layout and placeholders.
-  await page.getByRole('button', { name: '+ Slide' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
   await picker(page).getByRole('button', { name: 'Title (copy)', exact: true }).click();
   await expect.poll(() => deck.read()).toContain('data-placeholder="Speaker name"');
   expect(deck.read()).toMatch(/<p data-placeholder="Speaker name" style="[^"]*left: 300px/);
@@ -110,7 +110,7 @@ test('new template in a 4:3 deck: picture embedded, rename, edit again', async (
     return existsSync(f) ? readFileSync(f, 'utf8') : '';
   };
 
-  await page.getByRole('button', { name: '+ Slide' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
   await picker(page).getByRole('button', { name: 'New template' }).click();
   await expect(bar(page).getByLabel('Template name')).toHaveValue('New template');
   await expect.poll(() => read('New template.html')).toContain('data-template-name');
@@ -139,7 +139,7 @@ test('new template in a 4:3 deck: picture embedded, rename, edit again', async (
   await expect(bar(page)).toHaveCount(0);
 
   // Editing a user template edits that file (no copy).
-  await page.getByRole('button', { name: '+ Slide' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
   await picker(page).getByRole('button', { name: 'Edit template Hero' }).click();
   await expect(bar(page).getByLabel('Template name')).toHaveValue('Hero');
   await expect(preview(page).locator('section.present img')).toHaveCount(1);

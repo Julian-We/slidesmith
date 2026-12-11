@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { html } from '@codemirror/lang-html';
 import { EditorView, basicSetup } from 'codemirror';
+import { appearanceTheme } from '../ui/codemirror-theme';
 
 interface Props {
   label: string;
@@ -30,7 +31,13 @@ export default function HtmlEditor({
     view.current = new EditorView({
       doc: initial,
       parent: host.current!,
-      extensions: [basicSetup, html(), EditorView.lineWrapping, EditorView.editable.of(!readOnly)],
+      extensions: [
+        basicSetup,
+        appearanceTheme(),
+        html(),
+        EditorView.lineWrapping,
+        EditorView.editable.of(!readOnly),
+      ],
     });
     return () => view.current?.destroy();
   }, [initial, readOnly]);

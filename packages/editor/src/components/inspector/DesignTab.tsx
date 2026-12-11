@@ -2,6 +2,22 @@ import type { ReactNode } from 'react';
 import type { AlignEdge } from '@slidesmith/deck-core';
 import type { SelectionCommands, SelectionInfo } from '../../preview/SelectionController';
 import { Group, NumberField, TextField } from './fields';
+import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowUp,
+  ArrowUpToLine,
+  Copy,
+  Trash,
+  type LucideIcon,
+} from 'lucide-react';
+import { IconButton } from '../../ui/IconButton';
 
 interface Props {
   info: SelectionInfo;
@@ -16,23 +32,23 @@ interface Props {
   placeholder?: ReactNode;
 }
 
-const ALIGN: { edge: AlignEdge; label: string; title: string }[] = [
-  { edge: 'left', label: '⇤', title: 'Align left' },
-  { edge: 'hcenter', label: '↔', title: 'Align centre' },
-  { edge: 'right', label: '⇥', title: 'Align right' },
-  { edge: 'top', label: '⤒', title: 'Align top' },
-  { edge: 'vcenter', label: '↕', title: 'Align middle' },
-  { edge: 'bottom', label: '⤓', title: 'Align bottom' },
+const ALIGN: { edge: AlignEdge; icon: LucideIcon; title: string }[] = [
+  { edge: 'left', icon: AlignStartVertical, title: 'Align left' },
+  { edge: 'hcenter', icon: AlignCenterVertical, title: 'Align centre' },
+  { edge: 'right', icon: AlignEndVertical, title: 'Align right' },
+  { edge: 'top', icon: AlignStartHorizontal, title: 'Align top' },
+  { edge: 'vcenter', icon: AlignCenterHorizontal, title: 'Align middle' },
+  { edge: 'bottom', icon: AlignEndHorizontal, title: 'Align bottom' },
 ];
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const mod = isMac ? '⌘' : 'Ctrl+';
 
 const ARRANGE = [
-  { op: 'front', label: '⤒', title: 'Bring to front', key: `⇧${mod}]` },
-  { op: 'forward', label: '↑', title: 'Bring forward', key: `${mod}]` },
-  { op: 'backward', label: '↓', title: 'Send backward', key: `${mod}[` },
-  { op: 'back', label: '⤓', title: 'Send to back', key: `⇧${mod}[` },
+  { op: 'front', icon: ArrowUpToLine, title: 'Bring to front', key: `⇧${mod}]` },
+  { op: 'forward', icon: ArrowUp, title: 'Bring forward', key: `${mod}]` },
+  { op: 'backward', icon: ArrowDown, title: 'Send backward', key: `${mod}[` },
+  { op: 'back', icon: ArrowDownToLine, title: 'Send to back', key: `⇧${mod}[` },
 ] as const;
 
 /** Position, size, rotation, alignment, stacking and alt text of the selection. */
@@ -89,52 +105,44 @@ export function DesignTab({ info, selection, svgLayer, shape, imageScale, placeh
       <Group title={`Align (to the ${reference})`}>
         <div className="icon-row">
           {ALIGN.map((a) => (
-            <button
+            <IconButton
               key={a.edge}
-              type="button"
+              icon={a.icon}
               className="icon"
-              title={`${a.title} (to the ${reference})`}
-              aria-label={a.title}
+              label={a.title}
+              detail={`To the ${reference}`}
               onClick={() => selection.align(a.edge)}
-            >
-              {a.label}
-            </button>
+            />
           ))}
         </div>
       </Group>
       <Group title="Arrange">
         <div className="icon-row">
           {ARRANGE.map((a) => (
-            <button
+            <IconButton
               key={a.op}
-              type="button"
+              icon={a.icon}
               className="icon"
-              title={`${a.title} (${a.key})`}
-              aria-label={a.title}
+              label={a.title}
+              shortcut={a.key}
               onClick={() => selection.zOrder(a.op)}
-            >
-              {a.label}
-            </button>
+            />
           ))}
           <span className="divider" />
-          <button
-            type="button"
+          <IconButton
+            icon={Copy}
             className="icon"
-            title={`Duplicate (${mod}D)`}
-            aria-label="Duplicate"
+            label="Duplicate"
+            shortcut={`${mod}D`}
             onClick={() => selection.duplicate()}
-          >
-            ⧉
-          </button>
-          <button
-            type="button"
+          />
+          <IconButton
+            icon={Trash}
             className="icon"
-            title="Delete (⌫)"
-            aria-label="Delete"
+            label="Delete"
+            shortcut="⌫"
             onClick={() => selection.remove()}
-          >
-            🗑
-          </button>
+          />
         </div>
       </Group>
       {s?.isImagePlaceholder && (

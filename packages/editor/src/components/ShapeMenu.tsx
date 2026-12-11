@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { Shapes } from 'lucide-react';
+import { IconButton } from '../ui/IconButton';
 import { SHAPE_PRESETS, type ShapePresetId } from '@slidesmith/deck-core';
 
 export type ShapeTool = ShapePresetId | 'pen' | 'freehand' | 'highlight';
@@ -61,7 +63,7 @@ const ANNOTATE: Tool[] = [
 ];
 const TOOLS = [...BASIC, ...ANNOTATE];
 
-/** Toolbar "Shape ▾": pick a shape or drawing tool, then draw it on the slide. */
+/** Toolbar "Shape": pick a shape or drawing tool, then draw it on the slide. */
 export function ShapeMenu(props: {
   disabled: boolean;
   /** The tool waiting for the canvas. */
@@ -87,24 +89,21 @@ export function ShapeMenu(props: {
   const activeLabel = TOOLS.find((t) => t.id === props.active)?.label;
   return (
     <div className="menu-anchor" ref={root}>
-      <button
-        type="button"
+      <IconButton
+        icon={Shapes}
+        label="Shape"
+        detail={
+          activeLabel
+            ? `${activeLabel}: draw on the slide (Esc cancels)`
+            : 'Add a shape, line or arrow, or draw a path'
+        }
         disabled={props.disabled}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-pressed={!!props.active}
         data-tool={props.active ?? undefined}
-        title={
-          activeLabel
-            ? `${activeLabel}: draw on the slide (Esc cancels)`
-            : 'Add a shape, line or arrow, or draw a path'
-        }
         onClick={() => (props.active ? props.onCancel() : setOpen(!open))}
-      >
-        {/* Same label while a tool is active: a wider button could re-flow the toolbar and move
-            the slide under the pointer. */}
-        Shape ▾
-      </button>
+      />
       {open && (
         <div className="menu shape-menu" role="menu" aria-label="Shapes">
           {[

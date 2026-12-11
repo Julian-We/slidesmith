@@ -1,3 +1,5 @@
+import { ArrowDown, ArrowUp } from 'lucide-react';
+import { IconButton } from '../../ui/IconButton';
 import { useEffect, useState } from 'react';
 import { fragmentSteps, getFragmentEffect, stepLabel, type Step } from '@slidesmith/deck-core';
 import type { DeckSession } from '../../session/DeckSession';
@@ -167,24 +169,20 @@ export function BuildOrderList({ session, section, revision, readOnly, onShowSte
                 })}
                 {!readOnly && (
                   <span className="step-actions">
-                    <button
-                      type="button"
+                    <IconButton
+                      icon={ArrowUp}
                       className="icon"
-                      aria-label={`Move step ${u.first + 1} up`}
+                      label={`Move step ${u.first + 1} up`}
                       disabled={i === 0}
                       onClick={() => move(i, i - 1)}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
+                    />
+                    <IconButton
+                      icon={ArrowDown}
                       className="icon"
-                      aria-label={`Move step ${u.first + 1} down`}
+                      label={`Move step ${u.first + 1} down`}
                       disabled={i === units.length - 1}
                       onClick={() => move(i, i + 1)}
-                    >
-                      ↓
-                    </button>
+                    />
                     {canMerge(i) && (
                       <button
                         type="button"

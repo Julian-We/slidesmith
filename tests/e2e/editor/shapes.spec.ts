@@ -30,7 +30,7 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
 }
 
 async function chooseShape(page: Page, name: string) {
-  await page.getByRole('button', { name: 'Shape ▾' }).click();
+  await page.getByRole('button', { name: 'Shape' }).click();
   await page
     .getByRole('menu', { name: 'Shapes' })
     .getByRole('menuitem', { name, exact: true })
@@ -68,7 +68,7 @@ test('draw shapes, resize parametrically, style with theme colours, type text', 
   // Rectangle by drag.
   let at = await canvas(page);
   await chooseShape(page, 'Rectangle');
-  await expect(page.getByRole('button', { name: 'Shape ▾' })).toHaveAttribute('data-tool', 'rect');
+  await expect(page.getByRole('button', { name: 'Shape' })).toHaveAttribute('data-tool', 'rect');
   await drag(page, at(200, 600), at(600, 800));
   await expect.poll(() => deck.shapes().length).toBe(1);
   const rect = () => deck.shapes()[0]!;

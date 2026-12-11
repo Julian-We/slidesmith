@@ -28,8 +28,8 @@ test('without a token the AI tab explains the setup', async ({ page, startDeck }
   await aiTab(page);
   await expect(page.getByTestId('ai-setup')).toContainText('claude setup-token');
   await expect(page.getByRole('button', { name: 'Edit slide' })).toHaveCount(0);
-  // No ✨ in the notes pane either.
-  await expect(page.getByRole('button', { name: '✨ AI' })).toHaveCount(0);
+  // No AI button in the notes pane either.
+  await expect(page.getByRole('button', { name: 'AI', exact: true })).toHaveCount(0);
 });
 
 test('edit a slide: focus, preview on the canvas, show original, refine, accept, undo', async ({
@@ -147,7 +147,7 @@ test('speaker notes: draft, accept (sanitized)', async ({ page, startDeck }) => 
   deck.aiQueue({
     text: '<p onclick="x()">Welcome everyone, <strong>today</strong> we look at embryos.</p><script>alert(1)</script>',
   });
-  await page.getByRole('button', { name: '✨ AI' }).click();
+  await page.getByRole('button', { name: 'AI', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Draft from slide' }).click();
   const proposal = page.getByRole('region', { name: 'Suggested notes' });
   await expect(proposal).toContainText('Welcome everyone');
@@ -173,7 +173,7 @@ test('SVG animation: suggest, play, accept; plays from file://', async ({ page, 
   });
   await expect.poll(() => deck.read()).toContain('data-ss-svg="svg1"');
   await page.getByRole('tab', { name: 'Animate' }).click();
-  await page.getByRole('button', { name: '✨ Suggest animation…' }).click();
+  await page.getByRole('button', { name: 'Suggest animation…' }).click();
   deck.aiQueue({
     structured: {
       steps: [
@@ -207,9 +207,9 @@ test('SVG animation: suggest, play, accept; plays from file://', async ({ page, 
 
   // Play the proposal on the canvas (placeholders + runtime steps exist only in the preview).
   await expect(present(page).locator('[data-svg-step]')).toHaveCount(1);
-  await bar(page).getByRole('button', { name: '▶ Play slide' }).click();
-  await expect(bar(page).getByRole('button', { name: '■ Stop' })).toBeVisible();
-  await expect(bar(page).getByRole('button', { name: '▶ Play slide' })).toBeVisible({
+  await bar(page).getByRole('button', { name: 'Play slide' }).click();
+  await expect(bar(page).getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await expect(bar(page).getByRole('button', { name: 'Play slide' })).toBeVisible({
     timeout: 15_000,
   });
 

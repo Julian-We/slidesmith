@@ -1,4 +1,18 @@
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd,
+  AlignVerticalJustifyStart,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  type LucideIcon,
+} from 'lucide-react';
+import { IconButton } from '../../ui/IconButton';
+import {
   BLOCK_KINDS,
   BRACE_KINDS,
   canConvertToPath,
@@ -50,15 +64,15 @@ const HEAD_LABELS: Record<HeadType, string> = {
 };
 const HEADS = HEAD_TYPES.map((h) => ({ value: h, label: HEAD_LABELS[h] }));
 
-const H_ALIGN: { value: HAlign; label: string; title: string }[] = [
-  { value: 'left', label: '⇤', title: 'Text left' },
-  { value: 'center', label: '↔', title: 'Text centre' },
-  { value: 'right', label: '⇥', title: 'Text right' },
+const H_ALIGN: { value: HAlign; icon: LucideIcon; title: string }[] = [
+  { value: 'left', icon: AlignLeft, title: 'Text left' },
+  { value: 'center', icon: AlignCenter, title: 'Text centre' },
+  { value: 'right', icon: AlignRight, title: 'Text right' },
 ];
-const V_ALIGN: { value: VAlign; label: string; title: string }[] = [
-  { value: 'top', label: '⤒', title: 'Text top' },
-  { value: 'middle', label: '↕', title: 'Text middle' },
-  { value: 'bottom', label: '⤓', title: 'Text bottom' },
+const V_ALIGN: { value: VAlign; icon: LucideIcon; title: string }[] = [
+  { value: 'top', icon: AlignVerticalJustifyStart, title: 'Text top' },
+  { value: 'middle', icon: AlignVerticalJustifyCenter, title: 'Text middle' },
+  { value: 'bottom', icon: AlignVerticalJustifyEnd, title: 'Text bottom' },
 ];
 
 /** All values equal → that value, otherwise undefined (mixed). */
@@ -160,31 +174,27 @@ export function ShapePanel({ session, shapes, onEditPoints, editingPoints }: Pro
           {p && !isOutsideText(p) && (
             <div className="icon-row" role="group" aria-label="Text alignment">
               {H_ALIGN.map((a) => (
-                <button
+                <IconButton
+                  icon={a.icon}
                   key={a.value}
-                  type="button"
                   className="icon"
-                  title={a.title}
-                  aria-label={a.title}
+                  detail={a.title}
+                  label={a.title}
                   aria-pressed={textStyle.h === a.value}
                   onClick={() => session.setShapeTextStyle([single], { h: a.value })}
-                >
-                  {a.label}
-                </button>
+                />
               ))}
               <span className="divider" />
               {V_ALIGN.map((a) => (
-                <button
+                <IconButton
+                  icon={a.icon}
                   key={a.value}
-                  type="button"
                   className="icon"
-                  title={a.title}
-                  aria-label={a.title}
+                  detail={a.title}
+                  label={a.title}
                   aria-pressed={textStyle.v === a.value}
                   onClick={() => session.setShapeTextStyle([single], { v: a.value })}
-                >
-                  {a.label}
-                </button>
+                />
               ))}
             </div>
           )}
@@ -300,17 +310,15 @@ function TypeFields(props: {
           />
           <div className="icon-row" role="group" aria-label="Points to">
             {DIRS.map((d) => (
-              <button
+              <IconButton
+                icon={d.icon}
                 key={d.value}
-                type="button"
                 className="icon"
-                title={`Points ${d.value}`}
-                aria-label={`Points ${d.value}`}
+                detail={`Points ${d.value}`}
+                label={`Points ${d.value}`}
                 aria-pressed={(p.dir ?? 'left') === d.value}
                 onClick={() => setParams({ dir: d.value })}
-              >
-                {d.label}
-              </button>
+              />
             ))}
           </div>
           {(p.kind ?? 'curly') === 'curly' && (
@@ -425,11 +433,11 @@ const FRAME_LABELS: Record<LabelFrame, string> = {
   outline: 'Outline',
   filled: 'Filled',
 };
-const DIRS: { value: Direction; label: string }[] = [
-  { value: 'left', label: '←' },
-  { value: 'right', label: '→' },
-  { value: 'up', label: '↑' },
-  { value: 'down', label: '↓' },
+const DIRS: { value: Direction; icon: LucideIcon }[] = [
+  { value: 'left', icon: ArrowLeft },
+  { value: 'right', icon: ArrowRight },
+  { value: 'up', icon: ArrowUp },
+  { value: 'down', icon: ArrowDown },
 ];
 
 /** Scale bar: value, unit, label position and the calibrated image it is linked to. */

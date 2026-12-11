@@ -189,7 +189,7 @@ test('motion paths, loops, layer states and duplicate with end state', async ({
 
   // Play slide on the copy morphs the group from the previous slide's end state.
   await expect(present(page).locator('#svg1-PGCs')).toHaveAttribute('data-ss-state', /dx/);
-  await page.getByRole('button', { name: '▶ Play slide' }).click();
+  await page.getByRole('button', { name: 'Play slide' }).click();
   await expect.poll(animations, { intervals: [50] }).toBeGreaterThan(0);
   await expect(preview(page).locator('html')).not.toHaveClass(/ss-playing/, { timeout: 15_000 });
 
