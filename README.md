@@ -1,7 +1,8 @@
 # slidesmith
 
 A local, browser-based editor for [reveal.js](https://revealjs.com) presentations. It runs in Docker
-and edits the deck in whichever folder you point it at. Decks stay plain reveal.js HTML that opens
+(or, if you prefer, directly with Node: see "Without Docker") and edits the deck in whichever
+folder you point it at. Decks stay plain reveal.js HTML that opens
 without slidesmith.
 
 Features: slides you drag, resize and rotate freely; text, images (also TIFF and PDF), code with
@@ -12,7 +13,8 @@ offline folder, a single HTML file or a PDF. See `CLAUDE.md` for the spec and ro
 
 ## Requirements
 
-- macOS or Linux with Docker: tested with Docker Desktop on macOS and Docker Engine on Linux
+- macOS or Linux with Docker (tested with Docker Desktop on macOS and Docker Engine on Linux),
+  **or** Node 24+ for running without Docker (optional: poppler for PDF import)
 - `bash`, `curl`, `git`
 - A current Chrome/Edge, Firefox or Safari (tested with Playwright's Chromium, Firefox and WebKit)
 - For development: Node 24+
@@ -42,14 +44,32 @@ container on Ctrl+C. Options: `--yes` (create the folder without asking), `--no-
 `--rebuild` (force a rebuild; the image is rebuilt automatically when the slidesmith sources
 change, e.g. after `git pull`), `--version`, `--help`.
 
+### Without Docker
+
+Docker Desktop has to be running for the default mode. Instead, slidesmith can run with the Node
+on your computer:
+
+```sh
+brew install node poppler                 # Node 24+; poppler only for PDF import
+echo native > ~/.config/slidesmith/runtime   # from now on (delete the file to go back)
+slidesmith ~/talks/my-deck                # or once: slidesmith --native ~/talks/my-deck
+```
+
+`--docker` and `--native` choose for one run. The first native run builds slidesmith into
+`~/Library/Caches/slidesmith/` (Linux: `~/.cache/slidesmith/`, about 800 MB), which takes a minute
+or two; it is rebuilt by itself when the slidesmith sources change, and `--rebuild` forces it.
+Everything else works the same: same address (`127.0.0.1`, a free port), same config folder,
+Ctrl+C stops it. The difference is the protection around the editor; see "Privacy and security".
+
 ### Updating and uninstalling
 
 - **Update:** `git pull` in the slidesmith folder. The next `slidesmith <folder>` rebuilds the
-  Docker image by itself.
+  Docker image (or the native build) by itself.
 - **Uninstall:** remove the launcher link (`rm ~/.local/bin/slidesmith`), the images
-  (`docker image ls slidesmith` lists them; `docker image rm slidesmith:<version>`), and if you
-  like the config folder `~/.config/slidesmith/` (your token and saved templates). Your decks
-  are untouched.
+  (`docker image ls slidesmith` lists them; `docker image rm slidesmith:<version>`), the native
+  build (`rm -rf ~/Library/Caches/slidesmith`, Linux `~/.cache/slidesmith`), and if you like the
+  config folder `~/.config/slidesmith/` (your token, saved templates and the runtime choice). Your
+  decks are untouched.
 
 ### Keyboard shortcuts
 
@@ -328,7 +348,8 @@ claude setup-token
 (umask 077; printf '%s' '<token>' > ~/.config/slidesmith/token)
 ```
 
-Restart slidesmith afterwards. The token is passed to the container as an environment variable.
+Restart slidesmith afterwards. The token is passed to the server (in Docker: the container) as an
+environment variable.
 It is never written to the deck folder, logs or exports. Without it, the ✨ AI tab shows these
 steps instead.
 
@@ -403,16 +424,25 @@ Markup it doesn't know (custom elements, attributes, classes, scripts) is kept a
 
 - The editor is only reachable from your own computer (`127.0.0.1`); requests from other web
   pages are refused.
-- The container sees only the deck folder and `~/.config/slidesmith/templates/`, runs without
-  root and with a read-only file system.
+- In Docker, the container sees only the deck folder and `~/.config/slidesmith/templates/`, runs
+  without root and with a read-only file system.
+- Without Docker there is no such wall: the server runs as you. slidesmith itself still writes
+  only inside the deck folder (every path is checked, never through symbolic links) and the
+  templates folder, and the AI calls still run with all of Claude's tools switched off. Claude
+  Code's working files go into a temporary folder that is deleted on exit, never your
+  `~/.claude`.
 - Nothing leaves your computer unless you click an ✨ AI button; see "AI features" for what is
-  sent. The token stays in `~/.config/slidesmith/token` and is passed to the container as an
+  sent. The token stays in `~/.config/slidesmith/token` and is passed to the server as an
   environment variable; it is never written to the deck, the logs or exports.
 
 ## Troubleshooting
 
 - **"Docker is not running"**: start Docker Desktop (macOS) or the service
-  (`sudo systemctl start docker`).
+  (`sudo systemctl start docker`), or run without Docker (see "Without Docker").
+- **Without Docker: "Node … is too old"**: install Node 24 or newer (`brew install node`).
+  **"building slidesmith failed"**: the first build downloads packages (needs the internet) and
+  about 800 MB of disk; run again to retry or with `--rebuild` to start over. **PDF import
+  unavailable**: `brew install poppler` (Linux: `poppler-utils`).
 - **"no permission to use Docker"** (Linux): add yourself to the `docker` group
   (`sudo usermod -aG docker "$USER"`, then log out and in) or use rootless Docker.
 - **The container can't access the folder** (macOS): Docker Desktop shares `/Users`,
@@ -449,7 +479,7 @@ npm run dev          # server on :3000 + Vite on :5173, deck folder ./dev-deck
 npm test             # unit + HTML round-trip tests
 npm run test:e2e     # browser checks (Chromium, Firefox, WebKit)
 npm run lint         # ESLint + Prettier + TypeScript
-npm run docker:build && npm run test:launcher
+npm run docker:build && npm run test:launcher   # native mode always, Docker mode if it's running
 ```
 
 GitHub Actions (`.github/workflows/ci.yml`) runs all of these on Ubuntu for every push and pull

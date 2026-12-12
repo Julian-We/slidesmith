@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# slidesmith — open a reveal.js deck folder in the slidesmith editor (runs in Docker).
+# slidesmith — open a reveal.js deck folder in the slidesmith editor.
+# Runs the editor in Docker (default) or natively with Node on this computer (--native, or the
+# config's runtime file).
 #
 # Usage: slidesmith [options] <folder>
 #
-# Compatible with macOS's bash 3.2. Needs: docker, curl.
+# Compatible with macOS's bash 3.2. Needs curl, plus docker (Docker mode) or Node 24+ and npm
+# (native mode).
 set -euo pipefail
 
 CONTAINER_PORT=3000
@@ -17,14 +20,21 @@ Opens <folder> in the slidesmith editor. The folder is created (after confirmati
 Options:
   -y, --yes       create the folder without asking
       --no-open   do not open the browser (just print the URL)
-      --rebuild   rebuild the Docker image even if it is up to date
-              (it is rebuilt automatically when the slidesmith sources change)
+      --native    run with Node on this computer, without Docker (needs Node 24+)
+      --docker    run in Docker
+      --rebuild   rebuild the Docker image or the native build even if it is up to date
+              (both are rebuilt automatically when the slidesmith sources change)
       --version   print the slidesmith version
   -h, --help      show this help
 
 Config: ${XDG_CONFIG_HOME:-~/.config}/slidesmith/
   token           Claude subscription token from `claude setup-token` (chmod 600), optional
   templates/      user slide templates (the editor can save slides here)
+  runtime         "native" or "docker": how slidesmith runs when neither option is given
+                  (no file = docker)
+
+Native mode builds slidesmith into ~/Library/Caches/slidesmith (macOS) or
+${XDG_CACHE_HOME:-~/.cache}/slidesmith (Linux); SLIDESMITH_CACHE_DIR picks another folder.
 
 Environment: SLIDESMITH_LOG=debug logs every request in this terminal.
 EOF
@@ -54,17 +64,27 @@ VERSION="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$SLIDESMITH_HOME/package.js
 [ -n "$VERSION" ] || die "cannot read version from $SLIDESMITH_HOME/package.json"
 IMAGE="slidesmith:$VERSION"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/slidesmith"
+if [ -n "${SLIDESMITH_CACHE_DIR:-}" ]; then
+  CACHE_DIR="$SLIDESMITH_CACHE_DIR"
+elif [ "$(uname -s)" = "Darwin" ]; then
+  CACHE_DIR="$HOME/Library/Caches/slidesmith"
+else
+  CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/slidesmith"
+fi
 
 # ---- arguments ----
 ASSUME_YES=0
 OPEN_BROWSER=1
 REBUILD=0
+MODE=""
 FOLDER=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -y | --yes) ASSUME_YES=1 ;;
     --no-open) OPEN_BROWSER=0 ;;
     --rebuild) REBUILD=1 ;;
+    --native) MODE=native ;;
+    --docker) MODE=docker ;;
     --version)
       echo "slidesmith $VERSION"
       exit 0
@@ -91,6 +111,17 @@ if [ -z "$FOLDER" ] && [ $# -gt 0 ]; then FOLDER="$1"; fi
   exit 2
 }
 
+# ---- runtime: option, else the config's runtime file, else Docker ----
+RUNTIME_FILE="$CONFIG_DIR/runtime"
+if [ -z "$MODE" ] && [ -f "$RUNTIME_FILE" ]; then
+  MODE="$(tr -d '[:space:]' <"$RUNTIME_FILE")"
+  case "$MODE" in
+    native | docker | "") ;;
+    *) die "$RUNTIME_FILE says \"$MODE\"; it should say native or docker" ;;
+  esac
+fi
+MODE="${MODE:-docker}"
+
 # ---- deck folder ----
 if [ -e "$FOLDER" ] && [ ! -d "$FOLDER" ]; then
   die "$FOLDER exists but is not a folder"
@@ -105,42 +136,12 @@ if [ ! -d "$FOLDER" ]; then
   mkdir -p "$FOLDER"
 fi
 DECK_DIR="$(cd "$FOLDER" && pwd -P)"
+# One editor per deck folder: the container name and the native state file use this key.
+DECK_KEY="$(printf '%s' "$DECK_DIR" | cksum | cut -d ' ' -f 1)"
+NAME="slidesmith-$DECK_KEY"
+STATE_FILE="$CACHE_DIR/run/$DECK_KEY" # native mode: "<server pid> <port> <build dir>"
 
-# ---- docker + image ----
-command -v docker >/dev/null 2>&1 || die "docker is not installed"
 command -v curl >/dev/null 2>&1 || die "curl is not installed"
-if ! docker_err="$(docker info 2>&1 >/dev/null)"; then
-  case "$docker_err" in
-    *"permission denied"*)
-      die "no permission to use Docker. On Linux, add yourself to the docker group
-  (sudo usermod -aG docker \"\$USER\", then log out and in again) or use rootless Docker."
-      ;;
-    *) die "Docker is not running (start Docker Desktop, or the docker service on Linux)" ;;
-  esac
-fi
-
-# Rebuild when the image is missing or was built from other sources (e.g. after `git pull`).
-SOURCE_HASH="$("$SLIDESMITH_HOME/scripts/source-hash.sh" "$SLIDESMITH_HOME")" ||
-  die "cannot compute the source checksum"
-reason=""
-if [ "$REBUILD" -eq 1 ]; then
-  reason="--rebuild"
-elif ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  reason="first run or new version"
-elif [ "$(docker image inspect --format '{{ index .Config.Labels "org.slidesmith.source-hash" }}' "$IMAGE")" != "$SOURCE_HASH" ]; then
-  reason="the slidesmith sources changed"
-fi
-if [ -n "$reason" ]; then
-  info "building image $IMAGE ($reason; this takes a few minutes)…"
-  if ! docker build \
-    --build-arg "SLIDESMITH_VERSION=$VERSION" \
-    --build-arg "SLIDESMITH_SOURCE_HASH=$SOURCE_HASH" \
-    -t "$IMAGE" "$SLIDESMITH_HOME" >&2; then
-    die "building the Docker image failed (see the output above). Common causes: no internet
-  connection (the build downloads packages), or not enough disk space for Docker
-  (docker system df). Run slidesmith again to retry, or with --rebuild to start from scratch."
-  fi
-fi
 
 # ---- config + token ----
 mkdir -p "$CONFIG_DIR/templates"
@@ -164,91 +165,388 @@ if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
   info "no Claude token found at $TOKEN_FILE; AI features will be unavailable"
 fi
 
-# ---- container ----
-# One container per deck folder, named after a checksum of the path.
-NAME="slidesmith-$(printf '%s' "$DECK_DIR" | cksum | cut -d ' ' -f 1)"
-if [ -n "$(docker ps -q --filter "name=^${NAME}$")" ]; then
+# ---- shared helpers ----
+open_browser() {
+  if [ "$OPEN_BROWSER" -eq 1 ]; then
+    if [ "$(uname -s)" = "Darwin" ]; then
+      open "$1"
+    elif command -v xdg-open >/dev/null 2>&1; then
+      xdg-open "$1" >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+# The URL of a native slidesmith already editing this folder, if one is running.
+native_open_url() {
+  local pid="" port="" dir=""
+  [ -f "$STATE_FILE" ] || return 1
+  read -r pid port dir <"$STATE_FILE" || true
+  [ -n "$pid" ] && [ -n "$port" ] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:$port/api/health" 2>/dev/null || return 1
+  echo "http://127.0.0.1:$port/"
+}
+
+# Whether a container for this folder is running (quietly false when Docker isn't available).
+docker_running() {
+  command -v docker >/dev/null 2>&1 &&
+    [ -n "$(docker ps -q --filter "name=^${NAME}$" 2>/dev/null || true)" ]
+}
+
+# =============================================================================================
+# Docker mode
+# =============================================================================================
+run_docker() {
+  command -v docker >/dev/null 2>&1 ||
+    die "docker is not installed (or run without Docker: slidesmith --native, see --help)"
+  local docker_err
+  if ! docker_err="$(docker info 2>&1 >/dev/null)"; then
+    case "$docker_err" in
+      *"permission denied"*)
+        die "no permission to use Docker. On Linux, add yourself to the docker group
+  (sudo usermod -aG docker \"\$USER\", then log out and in again) or use rootless Docker."
+        ;;
+      *) die "Docker is not running (start Docker Desktop, or the docker service on Linux;
+  or run without Docker: slidesmith --native, see --help)" ;;
+    esac
+  fi
+
+  # Rebuild when the image is missing or was built from other sources (e.g. after `git pull`).
+  local source_hash reason=""
+  source_hash="$("$SLIDESMITH_HOME/scripts/source-hash.sh" "$SLIDESMITH_HOME")" ||
+    die "cannot compute the source checksum"
+  if [ "$REBUILD" -eq 1 ]; then
+    reason="--rebuild"
+  elif ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    reason="first run or new version"
+  elif [ "$(docker image inspect --format '{{ index .Config.Labels "org.slidesmith.source-hash" }}' "$IMAGE")" != "$source_hash" ]; then
+    reason="the slidesmith sources changed"
+  fi
+  if [ -n "$reason" ]; then
+    info "building image $IMAGE ($reason; this takes a few minutes)…"
+    if ! docker build \
+      --build-arg "SLIDESMITH_VERSION=$VERSION" \
+      --build-arg "SLIDESMITH_SOURCE_HASH=$source_hash" \
+      -t "$IMAGE" "$SLIDESMITH_HOME" >&2; then
+      die "building the Docker image failed (see the output above). Common causes: no internet
+  connection (the build downloads packages), or not enough disk space for Docker
+  (docker system df). Run slidesmith again to retry, or with --rebuild to start from scratch."
+    fi
+  fi
+
+  # ---- container ----
+  local port url
+  if [ -n "$(docker ps -q --filter "name=^${NAME}$")" ]; then
+    port="$(docker port "$NAME" "$CONTAINER_PORT/tcp" | head -n 1 | sed 's/.*://')"
+    die "this folder is already open at http://127.0.0.1:$port/"
+  fi
+  if url="$(native_open_url)"; then die "this folder is already open at $url (without Docker)"; fi
+
+  # SELinux (Fedora, RHEL…) blocks containers from bind mounts unless they are relabelled; `:z`
+  # relabels just these two folders.
+  local mount_opts=""
+  if [ "$(uname -s)" = "Linux" ] && command -v getenforce >/dev/null 2>&1 &&
+    [ "$(getenforce 2>/dev/null)" = "Enforcing" ]; then
+    mount_opts=":z"
+  fi
+
+  local run_args=(
+    run --rm --detach
+    --name "$NAME"
+    --publish "127.0.0.1::$CONTAINER_PORT" # free port chosen by Docker, localhost only
+    --volume "$DECK_DIR:/deck$mount_opts"
+    --volume "$CONFIG_DIR/templates:/config/templates$mount_opts" # user templates ("Save as template")
+    --read-only
+    --tmpfs "/tmp:rw,mode=1777"
+    --cap-drop ALL
+    --security-opt no-new-privileges
+    --env "SLIDESMITH_HOST_DECK_PATH=$DECK_DIR"
+    --env "SLIDESMITH_HOST_TEMPLATES_PATH=$CONFIG_DIR/templates"
+  )
+  if [ -n "${SLIDESMITH_LOG:-}" ]; then run_args+=(--env SLIDESMITH_LOG); fi
+  # Passed by name only, so the token never appears in the process list.
+  if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then run_args+=(--env CLAUDE_CODE_OAUTH_TOKEN); fi
+  # On Linux, write files as the host user. Docker Desktop on macOS maps ownership itself.
+  if [ "$(uname -s)" = "Linux" ]; then run_args+=(--user "$(id -u):$(id -g)"); fi
+
+  trap docker_cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  local run_err
+  if ! run_err="$(docker "${run_args[@]}" "$IMAGE" 2>&1 >/dev/null)"; then
+    echo "$run_err" >&2
+    case "$run_err" in
+      *"mounts denied"* | *"not shared"* | *"file sharing"*)
+        die "Docker cannot access $DECK_DIR. In Docker Desktop, add the folder
+  under Settings → Resources → File sharing."
+        ;;
+      *) die "the container could not be started (see the message above)" ;;
+    esac
+  fi
+
   port="$(docker port "$NAME" "$CONTAINER_PORT/tcp" | head -n 1 | sed 's/.*://')"
-  die "this folder is already open at http://127.0.0.1:$port/"
-fi
+  [ -n "$port" ] || die "could not determine the published port"
+  url="http://127.0.0.1:$port/"
 
-# SELinux (Fedora, RHEL…) blocks containers from bind mounts unless they are relabelled; `:z`
-# relabels just these two folders.
-MOUNT_OPTS=""
-if [ "$(uname -s)" = "Linux" ] && command -v getenforce >/dev/null 2>&1 &&
-  [ "$(getenforce 2>/dev/null)" = "Enforcing" ]; then
-  MOUNT_OPTS=":z"
-fi
+  local ready=0
+  for _ in $(seq 1 60); do
+    if curl -fsS -o /dev/null "${url}api/health" 2>/dev/null; then
+      ready=1
+      break
+    fi
+    if [ -z "$(docker ps -q --filter "name=^${NAME}$")" ]; then
+      die "the container exited during startup"
+    fi
+    sleep 0.5
+  done
+  if [ "$ready" -ne 1 ]; then
+    docker logs --tail 20 "$NAME" >&2 2>&1 || true
+    die "the server did not become ready within 30 s (its last log lines are above)"
+  fi
 
-run_args=(
-  run --rm --detach
-  --name "$NAME"
-  --publish "127.0.0.1::$CONTAINER_PORT" # free port chosen by Docker, localhost only
-  --volume "$DECK_DIR:/deck$MOUNT_OPTS"
-  --volume "$CONFIG_DIR/templates:/config/templates$MOUNT_OPTS" # user templates ("Save as template")
-  --read-only
-  --tmpfs "/tmp:rw,mode=1777"
-  --cap-drop ALL
-  --security-opt no-new-privileges
-  --env "SLIDESMITH_HOST_DECK_PATH=$DECK_DIR"
-  --env "SLIDESMITH_HOST_TEMPLATES_PATH=$CONFIG_DIR/templates"
-)
-if [ -n "${SLIDESMITH_LOG:-}" ]; then run_args+=(--env SLIDESMITH_LOG); fi
-# Passed by name only, so the token never appears in the process list.
-if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then run_args+=(--env CLAUDE_CODE_OAUTH_TOKEN); fi
-# On Linux, write files as the host user. Docker Desktop on macOS maps ownership itself.
-if [ "$(uname -s)" = "Linux" ]; then run_args+=(--user "$(id -u):$(id -g)"); fi
+  info "running at $url (deck: $DECK_DIR). Press Ctrl+C to stop."
+  open_browser "$url"
 
-cleanup() {
+  # Follow the server log until Ctrl+C (or until the container stops).
+  docker logs --follow "$NAME" 2>&1 || true
+}
+
+docker_cleanup() {
   trap - EXIT INT TERM
   if [ -n "$(docker ps -q --filter "name=^${NAME}$")" ]; then
     info "stopping…"
     docker stop --time 5 "$NAME" >/dev/null 2>&1 || true
   fi
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
-if ! run_err="$(docker "${run_args[@]}" "$IMAGE" 2>&1 >/dev/null)"; then
-  echo "$run_err" >&2
-  case "$run_err" in
-    *"mounts denied"* | *"not shared"* | *"file sharing"*)
-      die "Docker cannot access $DECK_DIR. In Docker Desktop, add the folder
-  under Settings → Resources → File sharing."
-      ;;
-    *) die "the container could not be started (see the message above)" ;;
-  esac
-fi
+# =============================================================================================
+# Native mode: the server runs with this computer's Node, built once into the cache folder.
+#
+# Each build lives in $CACHE_DIR/builds/<source checksum>/ (a copy of the build inputs, its own
+# node_modules and the build output; finished = `.complete`). A running native slidesmith records
+# its build in its state file, so a rebuild never changes or removes a build that is in use.
+# =============================================================================================
+BUILDS_DIR="$CACHE_DIR/builds"
+LOCK_DIR="$CACHE_DIR/build.lock"
+HOLDS_LOCK=0
+SERVER_PID=""
+RUN_TMP=""
+WROTE_STATE=0
 
-port="$(docker port "$NAME" "$CONTAINER_PORT/tcp" | head -n 1 | sed 's/.*://')"
-[ -n "$port" ] || die "could not determine the published port"
-URL="http://127.0.0.1:$port/"
+lock_build() {
+  local waited=0 pid
+  mkdir -p "$CACHE_DIR"
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+      rm -rf "$LOCK_DIR" # left behind by a launcher that was killed
+      continue
+    fi
+    if [ "$waited" -eq 0 ]; then info "another slidesmith is building; waiting…"; fi
+    waited=$((waited + 1))
+    [ "$waited" -lt 1200 ] ||
+      die "waited 10 minutes for the build lock $LOCK_DIR (delete it if no slidesmith is building)"
+    sleep 0.5
+  done
+  echo "$$" >"$LOCK_DIR/pid"
+  HOLDS_LOCK=1
+}
 
-ready=0
-for _ in $(seq 1 60); do
-  if curl -fsS -o /dev/null "${URL}api/health" 2>/dev/null; then
-    ready=1
-    break
+unlock_build() {
+  if [ "$HOLDS_LOCK" -eq 1 ]; then rm -rf "$LOCK_DIR"; fi
+  HOLDS_LOCK=0
+}
+
+# Whether a running native slidesmith uses the build folder $1 (forgets state files of ones that
+# are gone).
+build_in_use() {
+  local f pid port dir
+  for f in "$CACHE_DIR"/run/*; do
+    [ -f "$f" ] || continue
+    pid="" port="" dir=""
+    read -r pid port dir <"$f" || true
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      if [ "$dir" = "$1" ]; then return 0; fi
+    else
+      rm -f "$f"
+    fi
+  done
+  return 1
+}
+
+# Move node_modules (root + workspaces) from build $1 to build $2.
+move_modules() {
+  local d rel
+  for d in "$1/node_modules" "$1"/packages/*/node_modules; do
+    [ -d "$d" ] || continue
+    rel="${d#"$1"/}"
+    [ -d "$(dirname "$2/$rel")" ] || continue
+    rm -rf "${2:?}/$rel"
+    mv "$d" "$2/$rel"
+  done
+}
+
+build_failed() {
+  die "building slidesmith failed while $1 (see the output above). Common causes: no internet
+  connection (the first build downloads packages) or not enough disk space. Run slidesmith again
+  to retry, or with --rebuild to start from scratch."
+}
+
+# Build the current sources into $BUILD_DIR. $1 = reason (shown).
+native_build() {
+  lock_build
+  # Another launcher may have finished this build while we waited for the lock.
+  if [ "$REBUILD" -eq 0 ] && [ -f "$BUILD_DIR/.complete" ]; then
+    unlock_build
+    return
   fi
-  if [ -z "$(docker ps -q --filter "name=^${NAME}$")" ]; then
-    die "the container exited during startup"
+  if [ -d "$BUILD_DIR" ] && build_in_use "$BUILD_DIR"; then
+    die "slidesmith is running for another folder from this build; stop it before --rebuild"
   fi
-  sleep 0.5
-done
-if [ "$ready" -ne 1 ]; then
-  docker logs --tail 20 "$NAME" >&2 2>&1 || true
-  die "the server did not become ready within 30 s (its last log lines are above)"
-fi
+  command -v npm >/dev/null 2>&1 || die "npm is not installed (it comes with Node.js)"
+  info "building slidesmith into $CACHE_DIR ($1; the first build takes a few minutes)…"
 
-info "running at $URL (deck: $DECK_DIR). Press Ctrl+C to stop."
-if [ "$OPEN_BROWSER" -eq 1 ]; then
-  if [ "$(uname -s)" = "Darwin" ]; then
-    open "$URL"
-  elif command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "$URL" >/dev/null 2>&1 || true
+  local staging="$BUILD_DIR.staging" donor="" d
+  rm -rf "$staging"
+  mkdir -p "$staging"
+  # COPYFILE_DISABLE: macOS tar would add ._ files for extended attributes.
+  (cd "$SLIDESMITH_HOME" && scripts/source-hash.sh --files . | COPYFILE_DISABLE=1 tar -cf - --null -T -) |
+    (cd "$staging" && tar -xf -) || build_failed "copying the sources"
+
+  # Reuse the packages of an unused finished build with the same package-lock.json (no download).
+  if [ "$REBUILD" -eq 0 ]; then
+    for d in "$BUILDS_DIR"/*; do
+      [ -f "$d/.complete" ] && [ -d "$d/node_modules" ] || continue
+      cmp -s "$d/package-lock.json" "$staging/package-lock.json" || continue
+      build_in_use "$d" && continue
+      donor="$d"
+      break
+    done
   fi
-fi
+  if [ -n "$donor" ]; then
+    info "reusing the packages of the previous build"
+    rm -f "$donor/.complete" # it loses its packages; removed below
+    move_modules "$donor" "$staging"
+  else
+    (cd "$staging" && npm ci --no-audit --no-fund >&2) || build_failed "installing packages (npm ci)"
+  fi
+  (cd "$staging" && npm run build >&2) || build_failed "building (npm run build)"
 
-# Follow the server log until Ctrl+C (or until the container stops).
-docker logs --follow "$NAME" 2>&1 || true
+  touch "$staging/.complete"
+  rm -rf "$BUILD_DIR"
+  mv "$staging" "$BUILD_DIR"
+
+  remove_old_builds
+  unlock_build
+}
+
+# Remove builds other than $BUILD_DIR that no running slidesmith uses (call with the lock held).
+remove_old_builds() {
+  local d
+  for d in "$BUILDS_DIR"/*; do
+    [ -d "$d" ] && [ "$d" != "$BUILD_DIR" ] || continue
+    build_in_use "$d" || rm -rf "$d"
+  done
+}
+
+run_native() {
+  command -v node >/dev/null 2>&1 ||
+    die "Node.js is not installed. Native mode needs Node 24 or newer (macOS: brew install node),
+  or run in Docker: slidesmith --docker …"
+  local node_major
+  node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+  [ "$node_major" -ge 24 ] 2>/dev/null ||
+    die "Node $(node --version 2>/dev/null) is too old: native mode needs Node 24 or newer"
+  command -v pdftocairo >/dev/null 2>&1 ||
+    info "poppler is not installed, so PDF import is unavailable (macOS: brew install poppler)"
+
+  local url
+  if url="$(native_open_url)"; then die "this folder is already open at $url"; fi
+  if docker_running; then die "this folder is already open in Docker (container $NAME)"; fi
+
+  trap native_cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  # ---- build (when missing or the sources changed) ----
+  local source_hash reason=""
+  source_hash="$("$SLIDESMITH_HOME/scripts/source-hash.sh" "$SLIDESMITH_HOME")" ||
+    die "cannot compute the source checksum"
+  BUILD_DIR="$BUILDS_DIR/$source_hash"
+  if [ "$REBUILD" -eq 1 ]; then
+    reason="--rebuild"
+  elif [ ! -f "$BUILD_DIR/.complete" ]; then
+    if [ -d "$BUILDS_DIR" ]; then reason="the slidesmith sources changed"; else reason="first run"; fi
+  fi
+  if [ -n "$reason" ]; then
+    native_build "$reason"
+  elif mkdir "$LOCK_DIR" 2>/dev/null; then
+    # A build left over from before an update (in use back then): remove it now, unless
+    # another launcher is building at this moment (then it does it).
+    echo "$$" >"$LOCK_DIR/pid"
+    HOLDS_LOCK=1
+    remove_old_builds
+    unlock_build
+  fi
+
+  # ---- server ----
+  # A temporary HOME and TMPDIR: the Claude Code CLI behind the AI features keeps its files there,
+  # never in your own ~/.claude. Removed on exit.
+  RUN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/slidesmith.XXXXXX")"
+  mkdir -p "$RUN_TMP/home" "$RUN_TMP/tmp"
+  (
+    # Settings only for development and tests must not come in from the shell.
+    unset SLIDESMITH_AI_FAKE SLIDESMITH_VENDOR_DIR SLIDESMITH_EDITOR_DIR SLIDESMITH_SAMPLE_DIR \
+      SLIDESMITH_BUILTIN_TEMPLATES_DIR
+    export HOME="$RUN_TMP/home" TMPDIR="$RUN_TMP/tmp" NODE_ENV=production
+    export HOST=127.0.0.1 PORT=0 SLIDESMITH_PORT_FILE="$RUN_TMP/port"
+    export SLIDESMITH_DECK_DIR="$DECK_DIR" SLIDESMITH_HOST_DECK_PATH="$DECK_DIR"
+    export SLIDESMITH_TEMPLATES_DIR="$CONFIG_DIR/templates"
+    export SLIDESMITH_HOST_TEMPLATES_PATH="$CONFIG_DIR/templates"
+    export SLIDESMITH_VERSION="$VERSION"
+    # The token (if any) is inherited through the environment, never on a command line.
+    exec node "$BUILD_DIR/packages/server/dist/main.js"
+  ) &
+  SERVER_PID=$!
+
+  local port="" ready=0
+  for _ in $(seq 1 60); do
+    if [ -z "$port" ] && [ -f "$RUN_TMP/port" ]; then port="$(tr -d '[:space:]' <"$RUN_TMP/port")"; fi
+    if [ -n "$port" ] && curl -fsS -o /dev/null "http://127.0.0.1:$port/api/health" 2>/dev/null; then
+      ready=1
+      break
+    fi
+    kill -0 "$SERVER_PID" 2>/dev/null || die "the server exited during startup (see the messages above)"
+    sleep 0.5
+  done
+  [ "$ready" -eq 1 ] || die "the server did not become ready within 30 s (see the messages above)"
+  mkdir -p "$CACHE_DIR/run"
+  printf '%s %s %s\n' "$SERVER_PID" "$port" "$BUILD_DIR" >"$STATE_FILE"
+  WROTE_STATE=1
+
+  url="http://127.0.0.1:$port/"
+  info "running at $url (deck: $DECK_DIR, without Docker). Press Ctrl+C to stop."
+  open_browser "$url"
+
+  # The server writes its log to this terminal; wait until Ctrl+C (or until it stops).
+  wait "$SERVER_PID" || true
+}
+
+native_cleanup() {
+  trap - EXIT INT TERM
+  if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
+    info "stopping…"
+    kill -TERM "$SERVER_PID" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$SERVER_PID" 2>/dev/null || break
+      sleep 0.5
+    done
+    kill -KILL "$SERVER_PID" 2>/dev/null || true
+  fi
+  if [ "$WROTE_STATE" -eq 1 ]; then rm -f "$STATE_FILE"; fi
+  if [ -n "$RUN_TMP" ]; then rm -rf "$RUN_TMP"; fi
+  unlock_build
+}
+
+if [ "$MODE" = "native" ]; then run_native; else run_docker; fi

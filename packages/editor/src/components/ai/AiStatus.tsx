@@ -31,7 +31,7 @@ export function AiProgress({ ai, state, kind }: { ai: AiSession; state: AiState;
   );
 }
 
-/** Setup steps when no token reached the container. */
+/** Setup steps when no token reached the server. */
 export function AiSetup() {
   return (
     <div className="ai-setup" data-testid="ai-setup">

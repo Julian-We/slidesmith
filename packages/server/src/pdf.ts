@@ -24,7 +24,7 @@ function run(cmd: string, args: string[]): Promise<string> {
           return reject(
             new DeckError(
               'no-tool',
-              'PDF import needs poppler (pdfinfo, pdftocairo). The slidesmith Docker image includes it; outside Docker, install poppler.',
+              'PDF import needs poppler (pdfinfo, pdftocairo). The slidesmith Docker image includes it; without Docker, install it (macOS: brew install poppler; Linux: the poppler-utils package).',
             ),
           );
         }

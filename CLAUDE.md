@@ -1,7 +1,7 @@
 # slidesmith
 
 A locally run web app for creating and editing reveal.js presentations (https://revealjs.com).
-It runs in a Docker container and edits presentations in whichever host folder the user points it at.
+It runs in a Docker container (or natively with the host's Node: launcher native mode) and edits presentations in whichever host folder the user points it at.
 Single user, local only — no accounts, no multi-user features.
 
 ## Working agreement (read first)
@@ -25,7 +25,7 @@ Single user, local only — no accounts, no multi-user features.
 | Templates | Built-in starter set + user templates from a config folder |
 | Export | (1) deck folder with vendored reveal.js + assets that works offline, (2) single self-contained HTML file (everything inlined), (3) PDF via the browser's print dialog (reveal's print view) |
 | Host OS | macOS and Linux |
-| Launcher | `slidesmith <folder>` CLI script on the host |
+| Launcher | `slidesmith <folder>` CLI script on the host; Docker by default, **native mode** (host Node 24+, no container) via `--native` or `~/.config/slidesmith/runtime` |
 
 ### Required reveal.js features from day one
 - Horizontal **and vertical** (nested) slides
@@ -37,7 +37,7 @@ Single user, local only — no accounts, no multi-user features.
 ## Architecture constraints
 
 ### Docker & folders
-- The app runs entirely inside a container. The host needs only Docker and the `slidesmith` launcher script.
+- By default the app runs entirely inside a container; the host needs only Docker and the `slidesmith` launcher script. **Native mode** (2026-12-12) runs the same server with the host's Node 24+ instead (no container sandbox; see "Native mode" under Technical notes).
 - `slidesmith <folder>`:
   - resolves the folder to an absolute path (creates it if missing, after confirmation),
   - bind-mounts it into the container at a fixed path (e.g. `/deck`),
@@ -152,15 +152,15 @@ Typical use: a scientific illustration (e.g. an embryo drawn in Affinity) where 
 | Shell lint (needs `shellcheck`) | `npm run lint:sh` |
 | Docker image | `npm run docker:build` (tag `slidesmith:<version>`) |
 | Readable server log with every request | `SLIDESMITH_LOG=debug` (server and launcher) |
-| Launcher integration test (needs Docker) | `npm run test:launcher` |
-| Run launcher from the repo | `bin/slidesmith [--no-open] [--yes] [--rebuild] <folder>` |
+| Launcher integration test (native part always; Docker part if Docker runs, required under `CI`) | `npm run test:launcher` |
+| Run launcher from the repo | `bin/slidesmith [--native\|--docker] [--no-open] [--yes] [--rebuild] <folder>` |
 | Install launcher | `./install.sh` (symlink into `~/.local/bin`) |
 | Opt-in AI check (about 5 short subscription calls) | `npm run spike:ai` |
 
 **Repo structure**
 ```
 .github/workflows/ci.yml  # Linux CI: lint, unit, e2e (3 browsers), docker build, launcher test
-bin/slidesmith            # launcher (bash 3.2-compatible)
+bin/slidesmith            # launcher (bash 3.2-compatible): Docker mode + native mode
 install.sh                # symlinks the launcher into ~/.local/bin
 Dockerfile                # multi-stage; runtime runs as non-root, read-only root fs
 packages/
@@ -190,7 +190,8 @@ packages/
                           # per slide), plugin.ts (reveal events + editor API), matrix/geometry
   server/                 # Fastify app (src/app.ts), deck-files.ts (all deck writes, resolveInside),
                           # errors.ts (errno → code + message with host paths), logger.ts
-                          # (readable terminal lines), lib-files.ts (lib/ status, update,
+                          # (readable terminal lines), port-file.ts (native mode: chosen port
+                          # → SLIDESMITH_PORT_FILE), lib-files.ts (lib/ status, update,
                           # undo records, ensureLib, bundled fonts),
                           # pdf.ts (PDF → SVG with poppler), ai.ts (Agent SDK runner, errors, fake
                           # runner), ai-prompts.ts (system prompts + prompt builders),
@@ -216,14 +217,15 @@ packages/
                           # (context, AiStatus, AiNotes, AiAnimSuggest), …; inspector/: Inspector, AiTab,
                           # DesignTab, SelectionHeader, PlaceholderGroup, AnimateTab, BuildOrderList, LayersTab, SetupTab, SvgAnimPanel,
                           # SvgLayerTree, SvgLayerPanel, ShapePanel, ScaleGroup, TiffGroup, fields)
-scripts/                  # copy-vendor.mjs, dev.mjs, spike-ai.sh, source-hash.sh (image rebuild check)
+scripts/                  # copy-vendor.mjs, dev.mjs, spike-ai.sh, source-hash.sh (rebuild check; --files
+                          # lists the inputs, copied into native builds)
 templates/                # built-in templates (NN-name.html)
 tests/
   fixtures/               # embryo.svg, decks/*.html (kitchen-sink, minimal, malformed),
                           # make-files.ts (generated TIFF/PDF test files)
   e2e/                    # Playwright specs + spike pages + static server;
                           # e2e/editor/ runs the real built server with a temp deck folder per test
-  launcher/run.sh         # launcher integration test
+  launcher/run.sh         # launcher integration test (native mode, then Docker mode)
 ```
 Unit tests live next to each package in `packages/*/test/*.test.ts`.
 
@@ -258,6 +260,7 @@ Unit tests live next to each package in `packages/*/test/*.test.ts`.
 - **e2e:** every editor test fails on an uncaught page error (auto fixture `failOnPageErrors`). In the test window (1280×720) the slide is shown at about 0.34, so one screen pixel ≈ 3 canvas px and mouse events land on whole pixels: assert canvas positions from clicks/drags with ±3 px, or relative to values read back from the deck, never exact (exact values only passed by where pixels happened to fall).
 - **Synthetic paste:** only Chromium passes files in a constructed `ClipboardEvent`; the paste e2e step runs in Chromium only.
 - **Image rebuilds:** `scripts/source-hash.sh` hashes the build inputs (Dockerfile, package files, root tsconfigs, `packages/` without `node_modules`/`dist`/`test`, `scripts/`, `templates/`; paths + contents, ~0.4 s). The image carries it as label `org.slidesmith.source-hash` (build arg `SLIDESMITH_SOURCE_HASH`, set by the launcher and `npm run docker:build`); the launcher rebuilds when the label differs. If the Dockerfile starts using other files, add them to the script.
+- **Native mode (launcher):** chosen by `--native`/`--docker`, else `~/.config/slidesmith/runtime` (`native`/`docker`; empty or missing = docker; anything else refused). Builds live in the cache (`SLIDESMITH_CACHE_DIR`, else `~/Library/Caches/slidesmith` on macOS, `${XDG_CACHE_HOME:-~/.cache}/slidesmith` on Linux) as `builds/<source hash>/`: the files `source-hash.sh --files` lists, copied with `tar --null -T -` (`COPYFILE_DISABLE=1`), then `npm ci` + `npm run build`; `.complete` marks a finished build. A build reuses (moves) the `node_modules` of an unused finished build with an identical `package-lock.json` ("reusing the packages…"); `--rebuild` always runs `npm ci`. Builds are serialized by a `build.lock` folder (pid inside; stale locks removed). Running instances write `run/<cksum of deck path>` = `<server pid> <port> <build dir>`; builds in use are never changed or removed, others are removed after a build or on the next start (only when the lock is free). The server runs with `HOST=127.0.0.1 PORT=0 SLIDESMITH_PORT_FILE` (the server writes the port it got, atomically, `port-file.ts`), `HOME`/`TMPDIR` in a `mktemp -d` folder removed on exit (Claude Code's files never reach `~/.claude`), dev/test variables (`SLIDESMITH_AI_FAKE`, `…_VENDOR_DIR`, …) unset, the token inherited through the environment only. One editor per folder across both modes (container name and state file share the key). Ctrl+C reaches the server and the launcher; the launcher then sends SIGTERM (KILL after 5 s), so the server's shutdown is idempotent. Missing poppler: an info line at start, PDF import answers 501.
 - **Templates (Phase 3):** the server has no DOM parser: it lists template files as text (`GET /api/templates`; built-ins from `SLIDESMITH_BUILTIN_TEMPLATES_DIR`, user templates from `SLIDESMITH_TEMPLATES_DIR`, `.html` only, lstat-checked) and on save only refuses `<script` / requires `<section`. The editor parses and sanitizes (`parseTemplate` → `sanitizeFragment`) before showing or inserting anything. Template file names: NFC, letters/digits/`._ -`, max 80 chars; same name → 409 unless `overwrite`. Dev and e2e use `dev-templates/` / a temp folder, never `~/.config`.
 - **Template thumbnails:** one srcdoc iframe per card with the deck's head stylesheets (absolute `/deck/…` URLs, or `/vendor/reveal/` for external reveal) and no reveal.js; the section is forced visible on a 1920×1080 `body.reveal-viewport` scaled with `transform`. The picker buttons carry `aria-label` = template name (otherwise the iframe title becomes part of the accessible name).
 - **Slide thumbnails (Phase 8b-1):** `SlideThumbnails` (created with the `PreviewController`) copies each slide from the preview (`previewOf` → `thumbnailSection`: clone without `data-ss-node`, `data-ss-selectable`, `contenteditable`, step-preview/highlight attributes, ghosts and tool overlays), so math, highlighted code and reveal's `has-dark-background` look as on the canvas; before the preview is ready it uses the model's markup. Changes mark slides dirty (`text` → current slide, `slide` → that slide, `attrs` → their slides, `structure`/`rebuild` → all; preview ready → all, again 1.5 s later for KaTeX) and are copied 300 ms after the last one, only for mounted thumbnails (others when they mount); unchanged HTML notifies nobody. Nothing is copied while the session is locked (an AI suggestion is in the preview). `SlideThumb` is a `sandbox="allow-same-origin"` iframe (no scripts; the parent writes into it) whose `srcdoc` (`slideThumbSrcdoc`: deck stylesheets, KaTeX CSS from `/vendor`, `<base href="/deck/">`, every section/fragment forced visible, reveal's inline `top` kept) changes only with the styles or canvas size; slide HTML and the background are written with `writeSlideThumb` (no reload). reveal draws `data-background-*` outside the section, so `slideBackground` (deck-core) mirrors its rules: colour/gradient layer + image layer (size cover, position center, no-repeat, opacity), `data-background` shorthand as image or colour, video/iframe only their colour. Mounted lazily (IntersectionObserver on `.slide-list`, 300 px margin). Sizes: 96 px wide, vertical slides 80 px, height from `canvasSize()`. Stack rows have no thumbnail. The view (`slidesmith.slideListMode` = `thumbs`/`list`) is in `localStorage`. Saved custom CSS reloads in thumbnails with the same `?ss-v=` revision.
@@ -423,3 +426,4 @@ Unit tests live next to each package in `packages/*/test/*.test.ts`.
 - 2026-12-11: **Phase 9a defaults approved:** neutral greys with a blue accent (`#3355ff` light, `#7c93ff` dark), soft-filled fields, 8 px corners, 13 px `system-ui`; icon-only top bar buttons in groups (Export and Present keep their labels), save state as a pill; styled tooltips (name, detail, shortcut) on hover and keyboard focus; "+ Slide" → full-width "New slide", Shape ▾/Export ▾ → Shape/Export; Unicode glyph buttons → Lucide icons with unchanged accessible names; pill tabs and segmented controls, hairline groups; picker Edit chips only on hover/focus; the app menu (the "slidesmith" name) holds Appearance (stored in `localStorage`, default System); CodeMirror follows the appearance; slides never change.
 - 2026-12-11: **Phase 9b decisions:** hotkeys = digits for panels (1–5 inspector panels, 6–8 theme designer / Custom CSS / Edit HTML; the same key again hides the panel) and mnemonic letters for tools (T text, I image, S shape menu, R O L A P F shapes, M math, K code); the slide list is resizable too and its thumbnails grow with it; Theme, Custom CSS and Edit HTML are rail entries too.
 - 2026-12-11: **Phase 9b defaults approved:** one right column = panel area + 48 px icon rail (Design · Animate · Layers · Setup · AI | Theme · Custom CSS · Edit HTML | Hide/Show panel at the bottom), panel title on top; hiding leaves the rail; toolbar buttons kept; the code panel opens in the panel area and returns to the previous panel; template mode hides Theme/Custom CSS; widths by drag handles (live, double-click resets, keyboard), list 180–420 (240), inspector 300–600 (360), code editors 360–900 (520), stage ≥ 400 px, remembered in the browser; selection header on Design/Animate; foldable groups (remembered); ⓘ help for long explanations; compact X/Y/W/H/rotation grid; Animate without the Object/Slide switch (Play slide, Selected element, Build order, Auto-animate, Transition); hotkeys off while typing, in dialogs/menus and with ⌘/Ctrl/Alt; tools also off while editing is blocked; Keyboard shortcuts dialog in the app menu (reassign with conflict question, remove, reset; fixed shortcuts listed read-only), stored in the browser. Out of scope: reordering/undocking rail entries, per-deck layouts, editable ⌘/Ctrl shortcuts, key sequences, touch.
+- 2026-12-12: **Native mode (no Docker):** Docker Desktop having to run on macOS is clunky, so the launcher can run the server with the host's Node 24+ instead (Docker stays the default and unchanged). Chosen by `--native`/`--docker` per run, else `~/.config/slidesmith/runtime` (`native`/`docker`); built into a separate copy in the user cache (`~/Library/Caches/slidesmith`, Linux `~/.cache/slidesmith`), never the repo's `node_modules`/`dist`, rebuilt when the source checksum changes. Accepted trade-off: no container sandbox; slidesmith's own write checks (`deck-files.ts`), the AI's disabled tools and a temporary HOME remain. Considered and not chosen: other Docker runtimes (OrbStack/Colima: possible without code changes), auto-starting Docker Desktop, auto-fallback to native, a packaged Mac app.

@@ -4,9 +4,18 @@
 # image when they differ. Tests, docs and the launcher itself are left out on purpose: changing
 # them doesn't change the image. If the Dockerfile starts using other files, add them here.
 #
-# Usage: scripts/source-hash.sh [repo dir]   (bash 3.2-compatible; macOS and Linux)
+# The launcher's native mode copies the same files (`--files`) into its build cache, so what is
+# hashed and what is built can't drift apart.
+#
+# Usage: scripts/source-hash.sh [--files] [repo dir]   (bash 3.2-compatible; macOS and Linux)
+#   --files  print the input files (paths relative to the repo, NUL-separated) instead of the hash
 set -euo pipefail
 
+list_only=0
+if [ "${1:-}" = "--files" ]; then
+  list_only=1
+  shift
+fi
 root="${1:-$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$root"
 
@@ -28,7 +37,15 @@ done
   exit 1
 }
 
-find "${inputs[@]}" \
-  \( -name node_modules -o -name dist -o -name test -o -name .DS_Store \) -prune -o \
-  -type f -print |
-  LC_ALL=C sort | tr '\n' '\0' | sha_files | sha | cut -d ' ' -f 1
+files() {
+  find "${inputs[@]}" \
+    \( -name node_modules -o -name dist -o -name test -o -name .DS_Store \) -prune -o \
+    -type f -print |
+    LC_ALL=C sort | tr '\n' '\0'
+}
+
+if [ "$list_only" -eq 1 ]; then
+  files
+else
+  files | sha_files | sha | cut -d ' ' -f 1
+fi

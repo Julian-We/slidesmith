@@ -27,10 +27,15 @@ EOF
 fi
 
 if ! command -v docker >/dev/null 2>&1; then
-  echo
-  echo "Note: Docker is not installed. slidesmith needs Docker Desktop (macOS) or Docker Engine (Linux)."
+  cat <<EOF
+
+Note: Docker is not installed. slidesmith runs in Docker Desktop (macOS) or Docker Engine (Linux),
+or without Docker with Node 24+ (optional: poppler for PDF import). To always run without Docker:
+  echo native > "$config_dir/runtime"
+EOF
 fi
 
 echo
-echo "The Docker image is built automatically on the first run. Try: slidesmith ~/my-deck"
+echo "slidesmith builds itself on the first run (the Docker image, or with --native a build in"
+echo "your cache folder). Try: slidesmith ~/my-deck"
 echo "Help: slidesmith --help, and $repo/README.md (Troubleshooting)"

@@ -2,7 +2,7 @@
   "name": "slidesmith",
   "version": "0.1.0",
   "private": true,
-  "description": "Local browser-based editor for reveal.js presentations, running in Docker.",
+  "description": "Local browser-based editor for reveal.js presentations, running in Docker or with Node.",
   "type": "module",
   "engines": {
     "node": ">=24"
