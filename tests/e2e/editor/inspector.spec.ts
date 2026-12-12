@@ -51,7 +51,7 @@ test('inspector: tabs, hide/show, panels open in its place', async ({ page, star
   await expect(inspector(page)).toBeVisible();
   await expect(page.getByTestId('html-editor')).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Hide inspector' }).click();
+  await page.getByRole('button', { name: 'Hide panel' }).click();
   await expect(inspector(page)).toHaveCount(0);
   // Remembered across reloads.
   await page.reload();
@@ -136,12 +136,11 @@ test('setup: slide background colour and image; transition per slide', async ({
   await expect.poll(() => saved(deck.read(), 'section[data-background-image]').length).toBe(1);
 
   await tab(page, 'Animate');
-  await page.getByRole('button', { name: 'Slide', exact: true }).click();
-  await page.getByLabel('Effect').selectOption('zoom');
+  await page.getByLabel('Slide transition').selectOption('zoom');
   await expect
     .poll(() => saved(deck.read(), 'section')[1]!.getAttribute('data-transition'))
     .toBe('zoom');
-  await page.getByLabel('Effect').selectOption('');
+  await page.getByLabel('Slide transition').selectOption('');
   await expect.poll(() => saved(deck.read(), 'section[data-transition]').length).toBe(0);
 });
 

@@ -58,7 +58,14 @@ export function SvgLayerPanel({ session, svg, layer, onLayer, revision, actions 
 
   const r = (n: number, k = 10) => Math.round(n * k) / k;
   return (
-    <Group title="SVG layer on this slide">
+    <Group
+      title="SVG layer on this slide"
+      help={
+        section && isAutoAnimateFromPrevious(section)
+          ? 'Changes apply to this slide only; the group morphs here from the previous slide.'
+          : 'Changes apply to this slide only. Turn on Animate → Auto-animate on the next slide to morph to it.'
+      }
+    >
       <SelectField
         label="Layer"
         value={layer ?? ''}
@@ -130,11 +137,6 @@ export function SvgLayerPanel({ session, svg, layer, onLayer, revision, actions 
               Reset
             </button>
           </div>
-          <p className="muted small">
-            {section && isAutoAnimateFromPrevious(section)
-              ? 'Changes apply to this slide only; the group morphs here from the previous slide.'
-              : 'Changes apply to this slide only. Turn on Animate → Slide → Auto-animate on the next slide to morph to it.'}
-          </p>
         </>
       )}
     </Group>

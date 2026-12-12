@@ -33,7 +33,7 @@ export function PlaceholderGroup({ session, el, section, readOnly }: Props) {
   if (el.hasAttribute(IMAGE_PLACEHOLDER_ATTR)) {
     const label = el.getAttribute(IMAGE_PLACEHOLDER_ATTR) ?? '';
     return (
-      <Group title="Placeholder">
+      <Group title="Placeholder" help="An empty picture box in slides made from this template.">
         <TextField
           key={label}
           label="Label"
@@ -41,7 +41,6 @@ export function PlaceholderGroup({ session, el, section, readOnly }: Props) {
           disabled={readOnly}
           onCommit={(v) => session.setAttribute(el, IMAGE_PLACEHOLDER_ATTR, v.trim() || 'Image')}
         />
-        <p className="muted small">An empty picture box in slides made from this template.</p>
       </Group>
     );
   }

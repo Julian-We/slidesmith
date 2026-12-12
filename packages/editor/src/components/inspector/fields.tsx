@@ -1,10 +1,14 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { ChevronRight, Info } from 'lucide-react';
+import { foldsVersion, isFolded, subscribeFolds, toggleFold } from '../../ui/folds';
 import { FIXED_COLOURS, THEME_COLOURS, isValidColor } from '@slidesmith/deck-core';
 import { withMergeHint } from '../../session/merge-hint';
 
 /** A number field that commits on Enter, blur, or each arrow-button/arrow-key step. */
 export function NumberField(props: {
   label: string;
+  /** The label sits inside the field (X/Y/W/H grid). */
+  compact?: boolean;
   value: number;
   disabled?: boolean;
   onCommit: (value: number) => void;
@@ -23,7 +27,7 @@ export function NumberField(props: {
     else if (raw.trim() === '' || !Number.isFinite(n)) setText(shown(props.value));
   };
   return (
-    <label className="num-field">
+    <label className={props.compact ? 'num-field compact' : 'num-field'}>
       <span>{props.label}</span>
       <input
         type="number"
@@ -125,11 +129,59 @@ export function CheckField(props: {
   );
 }
 
-export function Group(props: { title: string; children: ReactNode }) {
+/**
+ * An inspector section: the heading folds it (remembered per `id`, default the title); `help`
+ * is a longer explanation shown behind the ⓘ button.
+ */
+export function Group(props: {
+  title: string;
+  id?: string;
+  help?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  const id = props.id ?? props.title;
+  useSyncExternalStore(subscribeFolds, foldsVersion);
+  const folded = isFolded(id);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const bodyId = useId();
   return (
-    <section className="inspector-group" aria-label={props.title}>
-      <h3 className="inspector-heading">{props.title}</h3>
-      {props.children}
+    <section
+      className={`inspector-group${folded ? ' folded' : ''}${props.className ? ` ${props.className}` : ''}`}
+      aria-label={props.title}
+    >
+      <div className="inspector-heading-row">
+        <h3 className="inspector-heading">
+          <button
+            type="button"
+            className="fold-button"
+            aria-expanded={!folded}
+            aria-controls={folded ? undefined : bodyId}
+            onClick={() => toggleFold(id)}
+          >
+            <ChevronRight size={14} strokeWidth={2} className="chev" aria-hidden="true" />
+            {props.title}
+          </button>
+        </h3>
+        {props.help && !folded && (
+          <button
+            type="button"
+            className="help-button"
+            aria-label={`About ${props.title}`}
+            aria-expanded={helpOpen}
+            data-tip={helpOpen ? 'Hide explanation' : 'Explain'}
+            onClick={() => setHelpOpen(!helpOpen)}
+          >
+            <Info size={14} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {!folded && (
+        <div className="inspector-group-body" id={bodyId}>
+          {helpOpen && props.help && <div className="group-help muted small">{props.help}</div>}
+          {props.children}
+        </div>
+      )}
     </section>
   );
 }

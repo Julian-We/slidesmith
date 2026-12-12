@@ -51,7 +51,7 @@ test('import an SVG, animate its groups, preview and play', async ({ page, start
 
   // Animate: a plain click "appear" is a native reveal fragment on the group.
   await tab(page, 'Animate');
-  await expect(page.getByLabel('Layer')).toHaveValue('svg1-PGCs');
+  await expect(page.getByRole('combobox', { name: 'Layer' })).toHaveValue('svg1-PGCs');
   await page.getByRole('button', { name: '+ Add animation' }).click();
   const steps = page.getByRole('list', { name: 'Animation steps' });
   await expect(steps.getByRole('button', { name: 'PGCs: Appear, On click' })).toBeVisible();
@@ -203,7 +203,7 @@ test('make an SVG image animatable; the deck plays without slidesmith', async ({
   expect(doc(deck.read()).querySelector('img')).toBeNull();
 
   // The first animation asks to add the svg-anim plugin to the deck.
-  await page.getByLabel('Layer').selectOption('svg1-PGCs');
+  await page.getByRole('combobox', { name: 'Layer' }).selectOption('svg1-PGCs');
   await page.getByRole('button', { name: '+ Add animation' }).click();
   const dialog = page.getByRole('dialog', { name: 'Enable SVG animation' });
   await dialog.getByRole('button', { name: 'Enable' }).click();

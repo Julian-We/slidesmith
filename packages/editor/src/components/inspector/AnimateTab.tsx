@@ -13,13 +13,9 @@ import { BuildOrderList } from './BuildOrderList';
 import { CheckField, Group, SelectField, effectLabel } from './fields';
 import { SvgAnimPanel, type AnimActions } from './SvgAnimPanel';
 
-export type AnimateMode = 'object' | 'slide';
-
 interface Props {
   /** Template mode: SVG animation steps can't be stored in templates. */
   templateMode?: boolean;
-  mode: AnimateMode;
-  onMode: (mode: AnimateMode) => void;
   info: SelectionInfo;
   selection: SelectionCommands;
   session: DeckSession;
@@ -140,7 +136,10 @@ function SlideFields(props: Props) {
   };
   return (
     <>
-      <Group title="From the previous slide">
+      <Group
+        title="Auto-animate"
+        help="Elements that appear on both slides move and morph into place. Matching elements (same text or image) are linked automatically."
+      >
         <CheckField
           label="Auto-animate from previous slide"
           title="Elements that appear on both slides move and morph into place"
@@ -148,15 +147,13 @@ function SlideFields(props: Props) {
           disabled={readOnly || !slide?.canAutoAnimate}
           onChange={(on) => slide && session.setAutoAnimate(slide.path, on)}
         />
-        <p className="muted small">
-          {slide?.canAutoAnimate
-            ? 'Matching elements (same text or image) are linked automatically.'
-            : 'The first slide has no previous slide.'}
-        </p>
+        {!slide?.canAutoAnimate && (
+          <p className="muted small">The first slide has no previous slide.</p>
+        )}
       </Group>
-      <Group title="Transition">
+      <Group title="Transition" help="Transitions play when presenting, not in the editor.">
         <SelectField
-          label="Effect"
+          label="Slide transition"
           value={transition}
           disabled={readOnly || !section}
           options={[
@@ -167,7 +164,7 @@ function SlideFields(props: Props) {
           onChange={(v) => set('data-transition', v, 'Slide transition')}
         />
         <SelectField
-          label="Speed"
+          label="Transition speed"
           value={speed}
           disabled={readOnly || !section}
           options={[
@@ -177,15 +174,17 @@ function SlideFields(props: Props) {
           ]}
           onChange={(v) => set('data-transition-speed', v, 'Transition speed')}
         />
-        <p className="muted small">Transitions play when presenting, not in the editor.</p>
       </Group>
     </>
   );
 }
 
-/** Object animations (fragments, build order) and slide animations (auto-animate, transition). */
+/**
+ * Animations in sections (no switch): the selected element (fragment, SVG), the slide's build
+ * order, auto-animate from the previous slide and the slide transition.
+ */
 export function AnimateTab(props: Props) {
-  const { mode, onMode, info, selection, section, anim } = props;
+  const { info, selection, section, anim } = props;
   const single = info.count === 1 ? info.elements[0]! : null;
   const svgImage =
     single?.localName === 'img' && /\.svg(?:[?#].*)?$/i.test(single.getAttribute('src') ?? '')
@@ -219,56 +218,43 @@ export function AnimateTab(props: Props) {
           />
         )}
       </div>
-      <div className="segmented" role="group" aria-label="Animate">
-        <button type="button" aria-pressed={mode === 'object'} onClick={() => onMode('object')}>
-          Object
-        </button>
-        <button type="button" aria-pressed={mode === 'slide'} onClick={() => onMode('slide')}>
-          Slide
-        </button>
-      </div>
-      {mode === 'object' ? (
-        <>
-          <Group title="Selected element">
-            {info.count && !props.readOnly ? (
-              <FragmentFields info={info} selection={selection} />
-            ) : (
-              <p className="muted small">
-                Select an element to make it appear step by step (a fragment).
-              </p>
-            )}
-          </Group>
-          {svgImage && !props.readOnly && (
-            <SvgImageGroup img={svgImage} onMakeAnimatable={props.onMakeAnimatable} />
-          )}
-          {section && (props.svg || hasSvg) && props.templateMode && (
-            <p className="muted small" data-testid="template-mode-note">
-              SVG animation steps can’t be stored in templates. Add them on the slides made from it.
-            </p>
-          )}
-          {section && (props.svg || hasSvg) && !props.templateMode && (
-            <SvgAnimPanel
-              session={props.session}
-              section={section}
-              svg={props.svg}
-              layer={props.layer}
-              onLayer={props.onLayer}
-              revision={props.revision}
-              readOnly={props.readOnly}
-              actions={anim}
-            />
-          )}
-          <BuildOrderList
-            session={props.session}
-            section={props.section}
-            revision={props.revision}
-            readOnly={props.readOnly}
-            onShowStep={props.onShowStep}
-          />
-        </>
-      ) : (
-        <SlideFields {...props} />
+      <Group title="Selected element">
+        {info.count && !props.readOnly ? (
+          <FragmentFields info={info} selection={selection} />
+        ) : (
+          <p className="muted small">
+            Select an element to make it appear step by step (a fragment).
+          </p>
+        )}
+      </Group>
+      {svgImage && !props.readOnly && (
+        <SvgImageGroup img={svgImage} onMakeAnimatable={props.onMakeAnimatable} />
       )}
+      {section && (props.svg || hasSvg) && props.templateMode && (
+        <p className="muted small" data-testid="template-mode-note">
+          SVG animation steps can’t be stored in templates. Add them on the slides made from it.
+        </p>
+      )}
+      {section && (props.svg || hasSvg) && !props.templateMode && (
+        <SvgAnimPanel
+          session={props.session}
+          section={section}
+          svg={props.svg}
+          layer={props.layer}
+          onLayer={props.onLayer}
+          revision={props.revision}
+          readOnly={props.readOnly}
+          actions={anim}
+        />
+      )}
+      <BuildOrderList
+        session={props.session}
+        section={props.section}
+        revision={props.revision}
+        readOnly={props.readOnly}
+        onShowStep={props.onShowStep}
+      />
+      <SlideFields {...props} />
     </>
   );
 }

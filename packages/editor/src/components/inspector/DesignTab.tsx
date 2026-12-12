@@ -66,43 +66,46 @@ export function DesignTab({ info, selection, svgLayer, shape, imageScale, placeh
   return (
     <>
       {s ? (
-        <Group title="Position & size">
-          <div className="field-grid">
+        <Group
+          title="Position & size"
+          help={s.fixedHeight ? undefined : 'Text boxes grow with their text (no fixed height).'}
+        >
+          <div className="field-grid compact">
             <NumberField
+              compact
               label="X"
               value={s.box.left}
               onCommit={(left) => selection.setFields({ left })}
             />
             <NumberField
+              compact
               label="Y"
               value={s.box.top}
               onCommit={(top) => selection.setFields({ top })}
             />
             <NumberField
+              compact
               label="W"
               value={s.box.width}
               onCommit={(width) => selection.setFields({ width })}
             />
             <NumberField
+              compact
               label="H"
               value={s.box.height}
               disabled={!s.fixedHeight}
               onCommit={(height) => selection.setFields({ height })}
             />
             <NumberField
+              compact
               label="°"
               value={s.box.rotation}
               onCommit={(rotation) => selection.setFields({ rotation })}
             />
           </div>
-          {!s.fixedHeight && (
-            <p className="muted small">Text boxes grow with their text (no fixed height).</p>
-          )}
         </Group>
-      ) : (
-        <p className="small">{info.count} elements selected</p>
-      )}
-      <Group title={`Align (to the ${reference})`}>
+      ) : null}
+      <Group id="Align" title={`Align (to the ${reference})`}>
         <div className="icon-row">
           {ALIGN.map((a) => (
             <IconButton

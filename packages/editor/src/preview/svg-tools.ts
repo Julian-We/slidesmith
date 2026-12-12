@@ -230,6 +230,8 @@ function snap45(from: Pt, p: Pt): Pt {
 
 export interface CanvasTool {
   end(): void;
+  /** True while a gesture is in progress (e.g. a pen path with points): hotkeys leave it alone. */
+  busy?(): boolean;
 }
 
 /** Listen for keys in the preview and in the editor page (whichever has focus). */
@@ -367,7 +369,7 @@ export function startPen(
     surface.dispose?.();
   };
   render();
-  return { end: () => finish(false) };
+  return { end: () => finish(false), busy: () => anchors.length > 0 };
 }
 
 /** Take over the mouse in the preview while a drawing tool runs (crosshair cursor). */

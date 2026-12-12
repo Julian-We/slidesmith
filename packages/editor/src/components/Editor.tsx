@@ -6,6 +6,8 @@ import {
   useMemo,
   useRef,
   useState,
+  useLayoutEffect,
+  useSyncExternalStore,
   type CSSProperties,
 } from 'react';
 import {
@@ -35,9 +37,29 @@ import { PluginDialog } from './PluginDialog';
 import type { AnimActions } from './inspector/SvgAnimPanel';
 import { SaveTemplateDialog } from './SaveTemplateDialog';
 import { TemplatePicker } from './TemplatePicker';
-import { Inspector } from './inspector/Inspector';
+import {
+  Inspector,
+  isInspectorTab,
+  rememberTab,
+  storedTab,
+  type InspectorTab,
+} from './inspector/Inspector';
+import { RightPanel } from './RightPanel';
+import { ShortcutsDialog } from './ShortcutsDialog';
+import { ResizeHandle } from '../ui/ResizeHandle';
+import { actionForKey, eventKey, getKeymap, type PanelId } from '../ui/hotkeys';
+import {
+  RAIL_WIDTH,
+  WIDTH_LIMITS,
+  fitWidths,
+  getWidths,
+  setWidth,
+  subscribeWidths,
+  thumbWidth,
+} from '../ui/layout';
 import { SlideList } from './SlideList';
 import type { ShapeTool } from './ShapeMenu';
+import type { ShapePresetId } from '@slidesmith/deck-core';
 import { Toolbar, type Panel } from './Toolbar';
 import { TemplateBar } from './TemplateBar';
 import { IMAGE_ACCEPT, isImportableImage } from '../image-import';
@@ -124,6 +146,25 @@ export function Editor({ session, snap: realSnap }: Props) {
   const [selection, setSelection] = useState<SelectionInfo>(NO_SELECTION);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(storedInspectorOpen);
+  const [tab, setTab] = useState<InspectorTab>(storedTab);
+  /** The panel to return to when the code panel closes. */
+  const codeReturn = useRef<Panel | null>(null);
+  /** The current hotkey handler (both windows' keydown listeners call it). */
+  const hotkeyRef = useRef<(e: KeyboardEvent) => boolean>(() => false);
+  const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const imageInput = useRef<HTMLInputElement | null>(null);
+  const registerImageInput = useCallback((el: HTMLInputElement | null) => {
+    imageInput.current = el;
+  }, []);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const widths = useSyncExternalStore(subscribeWidths, getWidths);
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const [codeTarget, setCodeTarget] = useState<Element | null>(null);
   const [mathEdit, setMathEdit] = useState<{ el: Element | null } | null>(null);
   const [pluginPrompt, setPluginPrompt] = useState<{
@@ -160,6 +201,26 @@ export function Editor({ session, snap: realSnap }: Props) {
     });
   };
 
+  const showInspector = useCallback((open: boolean) => {
+    setInspectorOpen(open);
+    try {
+      localStorage.setItem(INSPECTOR_KEY, open ? '1' : '0');
+    } catch {
+      // not remembered
+    }
+  }, []);
+  const openCode = useCallback(
+    (pre: Element) => {
+      setCodeTarget(pre);
+      setPanel((cur) => {
+        if (cur !== 'code') codeReturn.current = cur;
+        return 'code';
+      });
+      showInspector(true);
+    },
+    [showInspector],
+  );
+
   useEffect(() => {
     const controller = new PreviewController(iframeRef.current!, session);
     const thumbs = new SlideThumbnails(session, controller);
@@ -170,10 +231,8 @@ export function Editor({ session, snap: realSnap }: Props) {
     controller.onSelection = setSelection;
     controller.onImageFiles = (files, at) => addImages(files, at);
     controller.onChooseImage = () => placeholderInput.current?.click();
-    controller.onEditCode = (pre) => {
-      setCodeTarget(pre);
-      setPanel('code');
-    };
+    controller.onEditCode = (pre) => openCode(pre);
+    controller.onHotkey = (e) => hotkeyRef.current(e);
     controller.onEditMath = (el) => setMathEdit({ el });
     controller.onPlaying = setPlaying;
     controller.onShapeTool = setShapeTool;
@@ -195,7 +254,7 @@ export function Editor({ session, snap: realSnap }: Props) {
       thumbs.dispose();
       controller.dispose();
     };
-  }, [session, ai]);
+  }, [session, ai, openCode]);
 
   const customCssSaved = useCallback(() => {
     controllerRef.current?.reloadCustomCss();
@@ -212,6 +271,10 @@ export function Editor({ session, snap: realSnap }: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTextInput(e.target)) return;
+      if (hotkeyRef.current(e)) {
+        e.preventDefault();
+        return;
+      }
       const controller = controllerRef.current;
       const inSidebar = !!(e.target as Element | null)?.closest?.('.slide-list');
       if (!(e.metaKey || e.ctrlKey)) {
@@ -261,19 +324,30 @@ export function Editor({ session, snap: realSnap }: Props) {
     window.open(`/deck/index.html#/${h}${v !== undefined ? `/${v}` : ''}`, '_blank', 'noopener');
   };
 
+  /** Toolbar Design… / Custom CSS / Edit HTML: open that panel, or close it when shown. */
   const togglePanel = (p: Panel) => {
     controllerRef.current?.stopEditing();
-    setPanel((cur) => (cur === p ? null : p));
-  };
-
-  const showInspector = (open: boolean) => {
-    setInspectorOpen(open);
-    try {
-      localStorage.setItem(INSPECTOR_KEY, open ? '1' : '0');
-    } catch {
-      // not remembered
+    if (panel === p && inspectorOpen) setPanel(null);
+    else {
+      setPanel(p);
+      showInspector(true);
     }
   };
+
+  /** A rail entry (or its hotkey): show that panel. */
+  const selectPanel = (p: PanelId) => {
+    controllerRef.current?.stopEditing();
+    if (isInspectorTab(p)) {
+      setPanel(null);
+      setTab(p);
+      rememberTab(p);
+    } else setPanel(p);
+    showInspector(true);
+  };
+  const panelShown = (p: PanelId) =>
+    inspectorOpen && (isInspectorTab(p) ? !panel && tab === p : panel === p);
+  const closeCode = () => setPanel(codeReturn.current);
+
   /** The toolbar button: closes a panel in its place, else shows/hides the inspector. */
   const toggleInspector = () => {
     if (panel) {
@@ -370,8 +444,7 @@ export function Editor({ session, snap: realSnap }: Props) {
       const pre = section && session.addCodeBlock(section, canvas());
       if (pre) {
         controllerRef.current?.selection.select([pre]);
-        setCodeTarget(pre);
-        setPanel('code');
+        openCode(pre);
       }
     });
 
@@ -380,6 +453,61 @@ export function Editor({ session, snap: realSnap }: Props) {
       controllerRef.current?.showStep(section, step),
     [],
   );
+
+  const addMath = () => withPlugin('math', 'add an equation', () => setMathEdit({ el: null }));
+
+  /** Panel and tool hotkeys (Phase 9b); fresh every render, called by both windows' keys. */
+  const handleHotkey = (e: KeyboardEvent): boolean => {
+    if (e.repeat || e.isComposing || isTextInput(e.target)) return false;
+    // Dialogs and open menus keep their keys.
+    if (document.querySelector('[role="dialog"], [role="menu"]')) return false;
+    const key = eventKey(e);
+    const id = key && actionForKey(getKeymap(), key);
+    if (!id) return false;
+    if (id.startsWith('panel:')) {
+      const p = id.slice(6) as PanelId;
+      if (snap.template && (p === 'theme' || p === 'css')) return false;
+      if (panelShown(p)) showInspector(false);
+      else selectPanel(p);
+      return true;
+    }
+    const c = controllerRef.current;
+    if (!c || snap.readOnly) return false;
+    if (c.toolBusy()) return true; // e.g. a pen path in progress: leave it alone
+    if (id === 'insert:text') {
+      commit();
+      c.addTextBox();
+    } else if (id === 'insert:image') imageInput.current?.click();
+    else if (id === 'insert:shape-menu') {
+      c.cancelShapeTool();
+      setShapeMenuOpen(true);
+    } else if (id === 'insert:math') addMath();
+    else if (id === 'insert:code') addCode();
+    else if (id === 'insert:image-placeholder') {
+      if (!snap.template) return false;
+      c.addImagePlaceholder();
+    } else if (id.startsWith('shape:')) {
+      commit();
+      c.drawShape(id.slice(6) as ShapePresetId | 'pen' | 'freehand' | 'highlight');
+    } else return false;
+    return true;
+  };
+  useLayoutEffect(() => {
+    hotkeyRef.current = handleHotkey;
+  });
+
+  const editorWidth = panel === 'css' || panel === 'html' || panel === 'code';
+  const rightKind = editorWidth ? 'editor' : 'panel';
+  const fitted = fitWidths(
+    widths.list,
+    inspectorOpen ? widths[rightKind] : RAIL_WIDTH,
+    windowWidth,
+    inspectorOpen ? WIDTH_LIMITS[rightKind].min : RAIL_WIDTH,
+  );
+  const workspaceStyle = {
+    '--ss-list-w': `${fitted.list}px`,
+    '--ss-right-w': `${fitted.right}px`,
+  } as CSSProperties;
 
   const currentSlide = session.doc ? getSlideAt(session.doc, snap.currentPath) : null;
   // Commands read the controller when they run (it is created in an effect).
@@ -416,7 +544,11 @@ export function Editor({ session, snap: realSnap }: Props) {
             session.setTheme(name);
           }}
           onCode={addCode}
-          onMath={() => withPlugin('math', 'add an equation', () => setMathEdit({ el: null }))}
+          onMath={addMath}
+          registerImageInput={registerImageInput}
+          shapeMenuOpen={shapeMenuOpen}
+          onShapeMenuOpen={setShapeMenuOpen}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
           onUndo={() => {
             commit();
             session.undo();
@@ -460,9 +592,32 @@ export function Editor({ session, snap: realSnap }: Props) {
             if (files.length) addImages(files);
           }}
         />
-        <div
-          className={`workspace${panel ? ' with-html' : inspectorOpen ? ' with-inspector' : ''}`}
-        >
+        <div className="workspace" ref={workspaceRef} style={workspaceStyle}>
+          <ResizeHandle
+            label="Resize slide list"
+            side="list"
+            target={workspaceRef}
+            variable="--ss-list-w"
+            value={fitted.list}
+            min={WIDTH_LIMITS.list.min}
+            max={WIDTH_LIMITS.list.max}
+            defaultValue={WIDTH_LIMITS.list.default}
+            onCommit={(w) => setWidth('list', w)}
+          />
+          {inspectorOpen && (
+            <ResizeHandle
+              key={rightKind}
+              label={editorWidth ? 'Resize editor' : 'Resize inspector'}
+              side="right"
+              target={workspaceRef}
+              variable="--ss-right-w"
+              value={fitted.right}
+              min={WIDTH_LIMITS[rightKind].min}
+              max={WIDTH_LIMITS[rightKind].max}
+              defaultValue={WIDTH_LIMITS[rightKind].default}
+              onCommit={(w) => setWidth(rightKind, w)}
+            />
+          )}
           <SlideList
             session={session}
             slides={snap.slides}
@@ -480,6 +635,7 @@ export function Editor({ session, snap: realSnap }: Props) {
             }}
             onDuplicateWithEndState={duplicateWithEndState}
             thumbnails={thumbnails}
+            thumbWidth={thumbWidth(fitted.list)}
           />
           <main className="stage-column">
             {snap.template && (
@@ -522,74 +678,83 @@ export function Editor({ session, snap: realSnap }: Props) {
               onEnableSpeakerView={() => withPlugin('notes', 'use the speaker view', () => {})}
             />
           </main>
-          {panel === 'html' && currentSlide && (
-            <Suspense fallback={<aside className="html-panel">Loading editor…</aside>}>
-              <HtmlEditor
-                key={`${snap.currentPath.join('.')}@${snap.revision}`}
-                label={`Slide ${snap.currentPath.map((n) => n + 1).join('.')}`}
-                initial={outerHtmlOf(currentSlide)}
-                onFormat={(text) => formatSlidesHtml(text, lineIndent(currentSlide))}
-                readOnly={snap.readOnly}
-                onApply={(html) => session.replaceSlide(snap.currentPath, html)}
-                onClose={() => setPanel(null)}
-              />
-            </Suspense>
-          )}
-          {panel === 'css' && (
-            <Suspense fallback={<aside className="html-panel">Loading editor…</aside>}>
-              <CssEditor
-                readOnly={snap.readOnly}
-                hasLink={snap.hasCustomCssLink}
-                onAddLink={() => session.addCustomCssLink()}
-                onSaved={customCssSaved}
-                onClose={() => setPanel(null)}
-              />
-            </Suspense>
-          )}
-          {panel === 'theme' && (
-            <Suspense fallback={<aside className="html-panel">Loading…</aside>}>
-              <ThemePanel
+          <RightPanel
+            view={panel ?? tab}
+            collapsed={!inspectorOpen}
+            templateMode={snap.template !== null}
+            onSelect={selectPanel}
+            onToggleCollapsed={() => showInspector(!inspectorOpen)}
+          >
+            {panel === 'html' && currentSlide && (
+              <Suspense fallback={<aside className="html-panel">Loading editor…</aside>}>
+                <HtmlEditor
+                  key={`${snap.currentPath.join('.')}@${snap.revision}`}
+                  label={`Slide ${snap.currentPath.map((n) => n + 1).join('.')}`}
+                  initial={outerHtmlOf(currentSlide)}
+                  onFormat={(text) => formatSlidesHtml(text, lineIndent(currentSlide))}
+                  readOnly={snap.readOnly}
+                  onApply={(html) => session.replaceSlide(snap.currentPath, html)}
+                  onClose={() => setPanel(null)}
+                />
+              </Suspense>
+            )}
+            {panel === 'css' && (
+              <Suspense fallback={<aside className="html-panel">Loading editor…</aside>}>
+                <CssEditor
+                  readOnly={snap.readOnly}
+                  hasLink={snap.hasCustomCssLink}
+                  onAddLink={() => session.addCustomCssLink()}
+                  onSaved={customCssSaved}
+                  onClose={() => setPanel(null)}
+                />
+              </Suspense>
+            )}
+            {panel === 'theme' && (
+              <Suspense fallback={<aside className="html-panel">Loading…</aside>}>
+                <ThemePanel
+                  session={session}
+                  snap={snap}
+                  controller={previewController}
+                  onClose={() => setPanel(null)}
+                />
+              </Suspense>
+            )}
+            {!panel && (
+              <Inspector
+                tab={tab}
                 session={session}
                 snap={snap}
-                controller={previewController}
-                onClose={() => setPanel(null)}
+                section={currentSlide}
+                info={selection}
+                selection={commands}
+                onShowStep={showStep}
+                onError={setUploadError}
+                onOpenLibUpdate={() => setLibDialog(true)}
+                onOpenSlideSize={() => setSizeDialog(true)}
+                anim={animActions}
+                onHighlightLayer={highlightLayer}
+                onMakeAnimatable={makeAnimatable}
+                onEditShapePoints={(el) => controllerRef.current?.editShapePoints(el)}
+                onMeasureScale={(done) => controllerRef.current?.measureScale(done) ?? false}
+                pointsShape={pointsShape}
               />
-            </Suspense>
-          )}
-          {!panel && inspectorOpen && (
-            <Inspector
-              session={session}
-              snap={snap}
-              section={currentSlide}
-              info={selection}
-              selection={commands}
-              onShowStep={showStep}
-              onError={setUploadError}
-              onOpenLibUpdate={() => setLibDialog(true)}
-              onOpenSlideSize={() => setSizeDialog(true)}
-              onHide={() => showInspector(false)}
-              anim={animActions}
-              onHighlightLayer={highlightLayer}
-              onMakeAnimatable={makeAnimatable}
-              onEditShapePoints={(el) => controllerRef.current?.editShapePoints(el)}
-              onMeasureScale={(done) => controllerRef.current?.measureScale(done) ?? false}
-              pointsShape={pointsShape}
-            />
-          )}
-          {panel === 'code' && codeTarget?.isConnected && (
-            <Suspense fallback={<aside className="html-panel">Loading editor…</aside>}>
-              <CodePanel
-                session={session}
-                pre={codeTarget}
-                revision={snap.revision}
-                readOnly={snap.readOnly}
-                hasHighlightPlugin={snap.plugins.highlight}
-                onEnablePlugins={() => withPlugin('highlight', 'highlight code', () => {})}
-                onClose={() => setPanel(null)}
-              />
-            </Suspense>
-          )}
+            )}
+            {panel === 'code' && codeTarget?.isConnected && (
+              <Suspense fallback={<aside className="html-panel">Loading editor…</aside>}>
+                <CodePanel
+                  session={session}
+                  pre={codeTarget}
+                  revision={snap.revision}
+                  readOnly={snap.readOnly}
+                  hasHighlightPlugin={snap.plugins.highlight}
+                  onEnablePlugins={() => withPlugin('highlight', 'highlight code', () => {})}
+                  onClose={closeCode}
+                />
+              </Suspense>
+            )}
+          </RightPanel>
         </div>
+        {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
         {mathEdit && (
           <MathDialog
             title={mathEdit.el ? 'Edit equation' : 'New equation'}

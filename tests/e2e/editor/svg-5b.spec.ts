@@ -42,7 +42,7 @@ test('motion paths, loops, layer states and duplicate with end state', async ({
   const slide = () => doc(deck.read()).querySelector('.slides > section')!;
 
   await tab(page, 'Animate');
-  await page.getByLabel('Layer').selectOption('svg1-PGCs');
+  await page.getByRole('combobox', { name: 'Layer' }).selectOption('svg1-PGCs');
   await page.getByRole('button', { name: '+ Add animation' }).click();
 
   // The SVG has no paths yet: choosing "Follow path" starts the pen.
@@ -129,7 +129,7 @@ test('motion paths, loops, layer states and duplicate with end state', async ({
   const original = doc(deck.read()).querySelector('#svg1-PGCs')!.getAttribute('transform');
   await tab(page, 'Design');
   const layerGroup = page.getByRole('region', { name: 'SVG layer on this slide' });
-  await expect(layerGroup.getByLabel('Layer')).toHaveValue('svg1-PGCs');
+  await expect(layerGroup.getByRole('combobox', { name: 'Layer' })).toHaveValue('svg1-PGCs');
   await layerGroup.getByLabel('Offset X').fill('50');
   await layerGroup.getByLabel('Offset X').press('Enter');
   const pgcs = () => doc(deck.read()).querySelector('#svg1-PGCs')!;
@@ -263,7 +263,7 @@ test('pen: a shaky double-click and Esc finish the path and keep it', async ({
   await expect.poll(() => deck.read()).toContain('data-ss-svg="svg1"');
   const slide = () => doc(deck.read()).querySelector('.slides > section')!;
   await tab(page, 'Animate');
-  await page.getByLabel('Layer').selectOption('svg1-PGCs');
+  await page.getByRole('combobox', { name: 'Layer' }).selectOption('svg1-PGCs');
   await page.getByRole('button', { name: '+ Add animation' }).click();
   await page.getByLabel('Effect').selectOption('path');
   const box = (await present(page).locator('svg[data-ss-svg]').boundingBox())!;

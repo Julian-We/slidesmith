@@ -20,13 +20,14 @@ interface Props {
   onDuplicateWithEndState: (path: number[]) => void;
   /** Thumbnail contents (null until the preview exists). */
   thumbnails: SlideThumbnails | null;
+  /** Thumbnail width of top-level slides (from the list width; vertical slides 16 px less). */
+  thumbWidth?: number;
 }
 
 type ListMode = 'thumbs' | 'list';
 const MODE_KEY = 'slidesmith.slideListMode';
-/** Thumbnail widths (px) of top-level and vertical slides. */
-const THUMB_WIDTH = 96;
-const THUMB_WIDTH_VERTICAL = 80;
+/** Vertical slides' thumbnails are this much narrower (indented). */
+const VERTICAL_INSET = 16;
 
 function storedMode(): ListMode {
   try {
@@ -66,6 +67,7 @@ export function SlideList({
   onSaveTemplate,
   onDuplicateWithEndState,
   thumbnails,
+  thumbWidth = 96,
 }: Props) {
   const [mode, setMode] = useState<ListMode>(storedMode);
   const changeMode = (next: ListMode) => {
@@ -262,7 +264,7 @@ export function SlideList({
                       <SlideThumb
                         thumbnails={thumbnails}
                         section={section}
-                        width={inStack ? THUMB_WIDTH_VERTICAL : THUMB_WIDTH}
+                        width={inStack ? thumbWidth - VERTICAL_INSET : thumbWidth}
                       />
                       <span className="row-label">{label}</span>
                     </>
@@ -272,7 +274,7 @@ export function SlideList({
                   {s.autoAnimate && (
                     <span
                       className="aa-mark"
-                      title="Auto-animates from the previous slide (Inspector → Animate → Slide)"
+                      title="Auto-animates from the previous slide (Inspector → Animate → Auto-animate)"
                     >
                       ↻
                     </span>

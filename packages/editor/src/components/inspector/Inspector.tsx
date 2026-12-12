@@ -1,13 +1,13 @@
-import { PanelRightClose, Sparkles, type LucideIcon } from 'lucide-react';
-import { IconButton } from '../../ui/IconButton';
+import { PANEL_LABELS } from '../../ui/hotkeys';
 import { useEffect, useState } from 'react';
 import { isInlineSvg, isShape, shapeSvg } from '@slidesmith/deck-core';
 import type { SelectionCommands, SelectionInfo } from '../../preview/SelectionController';
 import type { DeckSession, SessionSnapshot } from '../../session/DeckSession';
-import { AnimateTab, type AnimateMode } from './AnimateTab';
+import { AnimateTab } from './AnimateTab';
 import { AiTab } from './AiTab';
 import { PlaceholderGroup } from './PlaceholderGroup';
 import { DesignTab } from './DesignTab';
+import { SelectionHeader } from './SelectionHeader';
 import { LayersTab } from './LayersTab';
 import { SetupTab } from './SetupTab';
 import type { AnimActions } from './SvgAnimPanel';
@@ -20,26 +20,34 @@ import { SvgLayerPanel } from './SvgLayerPanel';
 
 export type InspectorTab = 'design' | 'animate' | 'layers' | 'setup' | 'ai';
 
-const TABS: { id: InspectorTab; label: string; icon?: LucideIcon }[] = [
-  { id: 'design', label: 'Design' },
-  { id: 'animate', label: 'Animate' },
-  { id: 'layers', label: 'Layers' },
-  { id: 'setup', label: 'Setup' },
-  { id: 'ai', label: 'AI', icon: Sparkles },
-];
+export const INSPECTOR_TABS: InspectorTab[] = ['design', 'animate', 'layers', 'setup', 'ai'];
+
+export const isInspectorTab = (v: unknown): v is InspectorTab =>
+  INSPECTOR_TABS.includes(v as InspectorTab);
 
 const TAB_KEY = 'slidesmith.inspectorTab';
 
-function storedTab(): InspectorTab {
+/** The last inspector panel (remembered in the browser). */
+export function storedTab(): InspectorTab {
   try {
     const t = localStorage.getItem(TAB_KEY);
-    return TABS.some((x) => x.id === t) ? (t as InspectorTab) : 'design';
+    return isInspectorTab(t) ? t : 'design';
   } catch {
     return 'design';
   }
 }
 
+export function rememberTab(t: InspectorTab) {
+  try {
+    localStorage.setItem(TAB_KEY, t);
+  } catch {
+    // not remembered
+  }
+}
+
 interface Props {
+  /** The panel to show (chosen on the rail). */
+  tab: InspectorTab;
   session: DeckSession;
   snap: SessionSnapshot;
   section: Element | null;
@@ -51,7 +59,6 @@ interface Props {
   onOpenLibUpdate: () => void;
   /** Open the slide size dialog (Setup → Deck). */
   onOpenSlideSize: () => void;
-  onHide: () => void;
   anim: AnimActions;
   /** Outline an SVG layer (deck element) in the preview. */
   onHighlightLayer: (el: Element | null) => void;
@@ -63,11 +70,9 @@ interface Props {
   onMeasureScale: (done: (distance: number | null) => void) => boolean;
 }
 
-/** Right sidebar: Design, Animate, Layers and Setup of the selection / slide / deck. */
+/** The inspector panels (Design, Animate, Layers, Setup, AI) of the right-hand column. */
 export function Inspector(props: Props) {
-  const { snap, section, info, selection } = props;
-  const [tab, setTab] = useState<InspectorTab>(storedTab);
-  const [mode, setMode] = useState<AnimateMode>('object');
+  const { snap, section, info, selection, tab } = props;
   const [layerChoice, setLayer] = useState<string | null>(null);
   const first = info.count === 1 ? info.elements[0]! : null;
   // A shape animates through its inner SVG.
@@ -92,14 +97,6 @@ export function Inspector(props: Props) {
   useEffect(() => {
     onHighlightLayer(layerEl);
   }, [layerEl, tab, snap.revision, onHighlightLayer]);
-  const choose = (t: InspectorTab) => {
-    setTab(t);
-    try {
-      localStorage.setItem(TAB_KEY, t);
-    } catch {
-      // not remembered
-    }
-  };
   const key = snap.currentPath.join('.');
   const slide = snap.slides.find((s) => s.key === key) ?? null;
   const deckTransition = snap.revealOptions.ok
@@ -108,46 +105,14 @@ export function Inspector(props: Props) {
 
   return (
     <aside className="inspector" aria-label="Inspector">
-      <div className="inspector-tabs" role="tablist" aria-label="Inspector tabs">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            id={`inspector-tab-${t.id}`}
-            aria-selected={tab === t.id}
-            aria-controls="inspector-panel"
-            onClick={() => choose(t.id)}
-            onKeyDown={(e) => {
-              const i = TABS.findIndex((x) => x.id === tab);
-              const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-              if (!d) return;
-              e.preventDefault();
-              const next = TABS[(i + d + TABS.length) % TABS.length]!;
-              choose(next.id);
-              document.getElementById(`inspector-tab-${next.id}`)?.focus();
-            }}
-            tabIndex={tab === t.id ? 0 : -1}
-          >
-            {t.icon && <t.icon size={14} strokeWidth={1.75} className="sparkle" aria-hidden />}
-            {t.label}
-          </button>
-        ))}
-        <div className="spacer" />
-        <IconButton
-          icon={PanelRightClose}
-          className="icon"
-          label="Hide inspector"
-          detail="Hide inspector"
-          onClick={props.onHide}
-        />
-      </div>
-      <div
-        className="inspector-body"
-        role="tabpanel"
-        id="inspector-panel"
-        aria-labelledby={`inspector-tab-${tab}`}
-      >
+      <h2 className="panel-title">{PANEL_LABELS[tab]}</h2>
+      <div className="inspector-body">
+        {(tab === 'design' || tab === 'animate') && (
+          <SelectionHeader
+            info={info}
+            slideLabel={`Slide ${snap.currentPath.map((n) => n + 1).join('.')}`}
+          />
+        )}
         {tab === 'design' &&
           (snap.readOnly ? (
             <p className="muted small inspector-hint">The deck is read-only.</p>
@@ -209,8 +174,6 @@ export function Inspector(props: Props) {
           ))}
         {tab === 'animate' && (
           <AnimateTab
-            mode={mode}
-            onMode={setMode}
             info={info}
             selection={selection}
             session={props.session}

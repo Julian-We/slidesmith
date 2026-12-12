@@ -276,6 +276,8 @@ export class PreviewController implements PreviewHost {
   private shapeHandleTool: CanvasTool | null = null;
   /** The shape tool waiting for the canvas (toolbar state); null when none. */
   onShapeTool: (id: ShapePresetId | 'pen' | 'freehand' | 'highlight' | null) => void = () => {};
+  /** Panel/tool hotkeys typed while the preview has the focus (true = handled). */
+  onHotkey: (e: KeyboardEvent) => boolean = () => false;
   /** The SVG state shown comes from a build-order step preview. */
   private stepPreview = false;
   /** Play slide started (true) or ended (false). */
@@ -980,13 +982,24 @@ export class PreviewController implements PreviewHost {
       this.onEditingKey(e);
       return;
     }
+    if (this.onHotkey(e)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     if (this.handleSelectionKey(e)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       return;
     }
     // Keep reveal.js to slide navigation (no overview, blackout, fullscreen… while editing).
-    if (!NAV_KEYS.has(e.key) || mod) e.stopImmediatePropagation();
+    // A canvas tool's own key listener (registered later on this window) still needs Esc, Enter
+    // and Backspace when the tool was started with the focus on the slide (a hotkey), so only
+    // the propagation to reveal.js (on the document) is stopped then.
+    if (!NAV_KEYS.has(e.key) || mod) {
+      if (this.canvasTool) e.stopPropagation();
+      else e.stopImmediatePropagation();
+    }
   }
 
   /** Keys for the selection (also called for keys typed in the editor window). */
@@ -1557,6 +1570,11 @@ export class PreviewController implements PreviewHost {
     this.syncShapeHandles();
     this.onShapeTool(id);
     return true;
+  }
+
+  /** A canvas gesture is in progress (e.g. a pen path with points): tool hotkeys wait. */
+  toolBusy(): boolean {
+    return !!this.canvasTool?.busy?.();
   }
 
   /** Cancel a shape tool waiting for the canvas. */

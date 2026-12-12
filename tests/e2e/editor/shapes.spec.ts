@@ -120,7 +120,7 @@ test('draw shapes, resize parametrically, style with theme colours, type text', 
   // Theme colours follow a theme switch.
   const shapePath = present(page).locator('[data-ss-shape] g > path').first();
   await expect(shapePath).toHaveCSS('fill', 'rgb(42, 118, 221)');
-  await page.getByLabel('Theme').selectOption('black');
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('black');
   await expect(shapePath).toHaveCSS('fill', 'rgb(66, 175, 250)');
 
   // Text: double-click, type, Esc; alignment.
@@ -274,7 +274,7 @@ test('convert to path, animate a shape, auto-animate pairs shapes', async ({ pag
   // Animate: the shape's group is the target.
   await tab(page, 'Animate');
   const prefix = shape().querySelector('svg')!.getAttribute('data-ss-svg');
-  await page.getByLabel('Layer').selectOption(`${prefix}-shape`);
+  await page.getByRole('combobox', { name: 'Layer' }).selectOption(`${prefix}-shape`);
   await page.getByRole('button', { name: '+ Add animation' }).click();
   await page.getByLabel('Effect').selectOption('loop');
   await expect
@@ -317,7 +317,6 @@ test('convert to path, animate a shape, auto-animate pairs shapes', async ({ pag
   await page.getByRole('button', { name: 'Slide 1 actions' }).click();
   await page.getByRole('menuitem', { name: 'Duplicate', exact: true }).click();
   await expect(slideRows(page)).toHaveCount(3); // new decks have two slides
-  await page.getByRole('button', { name: 'Slide', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Auto-animate from previous slide' }).check();
   await expect
     .poll(() =>

@@ -70,6 +70,24 @@ change, e.g. after `git pull`), `--version`, `--help`.
 | Slide list: `⌥`+arrows, `Delete`   | Move the slide (up, down, into or out of a stack), delete it |
 | While presenting: `S`, `F`, `Esc`  | Speaker view, full screen, overview (reveal.js)              |
 
+Single keys open panels and start tools (not while you type, and not with `⌘`/`Ctrl`/`Alt`):
+
+| Keys      | Action                                                                  |
+| --------- | ----------------------------------------------------------------------- |
+| `1`–`5`   | Design, Animate, Layers, Setup, AI (the same key again hides the panel) |
+| `6`–`8`   | Theme designer, Custom CSS, Edit HTML                                   |
+| `T` / `I` | Text box / Image                                                        |
+| `S`       | Shape menu                                                              |
+| `R` `O`   | Rectangle, Ellipse (drag on the slide, or click for the default size)   |
+| `L` `A`   | Line, Arrow                                                             |
+| `P` / `F` | Pen / Freehand                                                          |
+| `M` / `K` | Math / Code                                                             |
+
+To change them, click the **slidesmith** name → **Keyboard shortcuts…**: click a key, press the
+new one (`Backspace` removes it, `Esc` cancels); a key that's already in use asks first. The other
+shapes and annotations can get keys there too. **Reset to defaults** undoes all changes. Your keys
+are remembered in the browser; the tooltips and the Shape menu show the current ones.
+
 ### Appearance
 
 Click the **slidesmith** name at the left of the toolbar → Appearance: **System** (follows your
@@ -78,13 +96,20 @@ browser. It only changes the editor; slides, thumbnails, exports and the PDF loo
 
 ### The inspector
 
-The sidebar on the right (toggle: "Inspector" in the toolbar) has five tabs:
+The column on the right has an icon bar along its edge: Design, Animate, Layers, Setup and AI, then
+the theme designer, Custom CSS and Edit HTML. Click an icon (or press its key, see above) to show
+that panel; the icon at the bottom (or "Inspector" in the toolbar) hides the panel and leaves only
+the icon bar. Drag the column's inner edge to make it wider (the slide list's edge works the same,
+and its thumbnails grow with it); double-click an edge to go back to the default width. Widths are
+remembered in the browser. Click a section heading to fold it (remembered too); ⓘ next to a
+heading shows a short explanation. Design and Animate start with a line naming what you're
+editing (e.g. "Image · cells.png", or the slide when nothing is selected).
 
 - **Design**: position, size and rotation of the selected element, align, arrange (front/back),
   duplicate, delete, and alt text for images.
-- **Animate**: _Object_ sets the selected element's fragment effect, the SVG animations of a
-  selected SVG, and shows the slide's build order; _Slide_ has "Auto-animate from previous slide"
-  and the slide's transition. "Play slide" plays all steps of the slide.
+- **Animate**: "Play slide" plays all steps of the slide. Below it: the selected element's
+  fragment effect (and the SVG animations of a selected SVG), the slide's build order,
+  "Auto-animate from previous slide" and the slide's transition.
 - **Layers**: the slide's elements from front to back. Click one to select it; drag or use the
   arrows to change what is drawn on top. With an SVG selected, its named groups are listed below.
 - **Setup**: the slide size (16:9, 16:10, 4:3, A4 landscape, 1:1, portrait 9:16 or custom;
@@ -183,12 +208,12 @@ exactly one `<section>`:
 ### Steps, code, math and notes
 
 - **Fragments** (step-by-step reveals): select an element and pick an effect under Inspector →
-  Animate → Object → "Fragment"; for a list, tick "One by one". Purple numbers on the slide show
+  Animate → "Fragment"; for a list, tick "One by one". Purple numbers on the slide show
   the order. The build order below it lists the steps: reorder them, let two appear together
   ("With previous"), or click a step to see the slide at that point.
 - **Auto-animate**: duplicate a slide, move or change things, then tick "Auto-animate from
-  previous slide" under Inspector → Animate → Slide. Elements that match are linked with a
-  `data-id`; the slide list marks the slide with ↻.
+  previous slide" under Inspector → Animate → Auto-animate. Elements that match are linked with
+  a `data-id`; the slide list marks the slide with ↻.
 - **Code**: "Code" adds a highlighted code block; double-click it to edit the code, language, line
   numbers and highlight steps (`1|2-3` highlights line 1, then lines 2–3, one click each).
 - **Math**: type `$x^2$` in any text for inline math (`\$` for a dollar sign), or use "Math" for
@@ -232,10 +257,11 @@ animation**:
 **Across slides**: select the SVG and a layer, then Inspector → Design → "SVG layer on this slide"
 sets the group's offset, scale, rotation, opacity, fill and stroke colour for this slide only (or
 "Drag on canvas…"; offsets are in the SVG's own units). The stroke colour only changes shapes that
-already have a stroke. When the next slide has the same SVG and Animate → Slide → "Auto-animate from previous
-slide" is on, the groups morph from one slide to the next (both directions). **Duplicate with end
-state** (slide ⋯ menu or Animate tab) adds a copy of the slide that shows how its animations end,
-without the steps, with auto-animate on — a good start for the next step of a figure.
+already have a stroke. When the next slide has the same SVG and Animate → "Auto-animate from
+previous slide" is on, the groups morph from one slide to the next (both directions).
+**Duplicate with end state** (slide ⋯ menu or Animate tab) adds a copy of the slide that shows
+how its animations end, without the steps, with auto-animate on — a good start for the next step
+of a figure.
 
 ▶ next to a step previews it; "Play slide" plays the whole slide (including the morph from the
 previous slide). The animations are stored in

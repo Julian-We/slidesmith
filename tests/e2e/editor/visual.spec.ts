@@ -327,9 +327,7 @@ test('text box, duplicate, delete, z-order, rotation and multi-select align', as
   await preview(page)
     .locator('#one > ul')
     .click({ modifiers: ['Shift'] });
-  await expect(page.getByRole('complementary', { name: 'Inspector' })).toContainText(
-    '2 elements selected',
-  );
+  await expect(page.getByTestId('selection-header')).toHaveText('2 elements');
   await page.getByRole('button', { name: 'Align left' }).click();
   await expect
     .poll(() => {

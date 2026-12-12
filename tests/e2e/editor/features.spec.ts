@@ -131,7 +131,6 @@ test('auto-animate from the previous slide pairs elements with data-id', async (
   await page.getByRole('menuitem', { name: 'Duplicate' }).click();
   await expect(slideRows(page)).toHaveCount(3);
   await page.getByRole('tab', { name: 'Animate' }).click();
-  await page.getByRole('button', { name: 'Slide', exact: true }).click();
   const aa = page.getByRole('checkbox', { name: 'Auto-animate from previous slide' });
   await aa.check();
   await expect.poll(() => saved(deck.read(), 'section[data-auto-animate]').length).toBe(2);

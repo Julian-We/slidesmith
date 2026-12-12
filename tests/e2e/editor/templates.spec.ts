@@ -71,7 +71,7 @@ test('the picker shows the built-ins in the deck theme; keyboard picks; one undo
   startDeck,
 }) => {
   const deck = await newDeck(page, startDeck);
-  await page.getByLabel('Theme').selectOption('moon');
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('moon');
   await expect.poll(() => deck.read()).toContain('lib/reveal/theme/moon.css');
 
   await page.getByRole('button', { name: 'New slide' }).click();
@@ -209,13 +209,13 @@ test('theme switch updates the preview and the file; undo restores it', async ({
   await expect.poll(background).toBe('rgb(255, 255, 255)');
   // The file as slidesmith saves it (the first save normalizes the starter's formatting).
   const before = serializeDeck(parseDeck(deck.read(), parser));
-  await page.getByLabel('Theme').selectOption('moon');
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('moon');
   await expect.poll(() => deck.read()).toBe(before.replace('theme/white.css', 'theme/moon.css'));
   await waitForPreview(page);
   await expect.poll(background).toBe('rgb(0, 43, 54)');
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => deck.read()).toBe(before);
-  await expect(page.getByLabel('Theme')).toHaveValue('white');
+  await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toHaveValue('white');
 });
 
 test('the custom CSS editor saves theme/custom.css with live preview and detects outside changes', async ({
@@ -373,7 +373,7 @@ test('switching the theme of the kitchen-sink deck changes only the theme link',
   const deck = await startDeck({ files: { 'index.html': source }, withLib: true });
   await page.goto(deck.url);
   await waitForPreview(page);
-  await page.getByLabel('Theme').selectOption('serif');
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('serif');
   const expected = parseDeck(source, parser);
   setTheme(expected, 'serif');
   await expect.poll(() => deck.read()).toBe(serializeDeck(expected));

@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp } from 'lucide-react';
+import { Group } from './fields';
 import { IconButton } from '../../ui/IconButton';
 import { useEffect, useState } from 'react';
 import { fragmentSteps, getFragmentEffect, stepLabel, type Step } from '@slidesmith/deck-core';
@@ -106,12 +107,11 @@ export function BuildOrderList({ session, section, revision, readOnly, onShowSte
   };
 
   return (
-    <section className="build-panel" aria-label="Build order">
-      <h3 className="inspector-heading">Build order</h3>
-      <p className="muted small">
-        The order in which elements appear when you click through the slide. Click a step to preview
-        the slide at that point.
-      </p>
+    <Group
+      title="Build order"
+      className="build-panel"
+      help="The order in which elements appear when you click through the slide. Click a step to preview the slide at that point."
+    >
       {units.length === 0 ? (
         <p className="muted small">This slide has no steps yet.</p>
       ) : (
@@ -217,6 +217,6 @@ export function BuildOrderList({ session, section, revision, readOnly, onShowSte
           )}
         </>
       )}
-    </section>
+    </Group>
   );
 }

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
+import { formatKey, shortcutFor, type Keymap } from '../ui/hotkeys';
 import { Shapes } from 'lucide-react';
 import { IconButton } from '../ui/IconButton';
 import { SHAPE_PRESETS, type ShapePresetId } from '@slidesmith/deck-core';
@@ -65,13 +66,18 @@ const TOOLS = [...BASIC, ...ANNOTATE];
 
 /** Toolbar "Shape": pick a shape or drawing tool, then draw it on the slide. */
 export function ShapeMenu(props: {
+  /** Open state (controlled: the Shape menu hotkey opens it too). */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Current hotkeys, shown next to the tools. */
+  keymap: Keymap;
   disabled: boolean;
   /** The tool waiting for the canvas. */
   active: ShapeTool | null;
   onTool: (tool: ShapeTool) => void;
   onCancel: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const { open, onOpenChange: setOpen } = props;
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -85,7 +91,7 @@ export function ShapeMenu(props: {
       window.removeEventListener('mousedown', close);
       window.removeEventListener('keydown', key);
     };
-  }, [open]);
+  }, [open, setOpen]);
   const activeLabel = TOOLS.find((t) => t.id === props.active)?.label;
   return (
     <div className="menu-anchor" ref={root}>
@@ -98,6 +104,7 @@ export function ShapeMenu(props: {
             : 'Add a shape, line or arrow, or draw a path'
         }
         disabled={props.disabled}
+        shortcut={shortcutFor('insert:shape-menu', props.keymap)}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-pressed={!!props.active}
@@ -142,6 +149,9 @@ export function ShapeMenu(props: {
                     />
                   </svg>
                   <span>{t.label}</span>
+                  {props.keymap[`shape:${t.id}`] && (
+                    <kbd className="menu-key">{formatKey(props.keymap[`shape:${t.id}`])}</kbd>
+                  )}
                 </button>
               ))}
             </div>

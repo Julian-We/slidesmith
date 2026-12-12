@@ -49,7 +49,29 @@ interface StartOptions {
 export const test = base.extend<{
   startDeck: (opts?: StartOptions) => Promise<DeckServer>;
   failOnPageErrors: void;
+  pinLayout: void;
 }>({
+  // Phase 9b: keep the pre-9b column widths (slide list 240, right column 300, editors ~38 %),
+  // so the slide's scale in the test window stays the same. Only when nothing is stored, so tests
+  // that resize keep their widths across reloads.
+  pinLayout: [
+    async ({ context }, use) => {
+      await context.addInitScript(() => {
+        try {
+          if (!localStorage.getItem('slidesmith.layout')) {
+            localStorage.setItem(
+              'slidesmith.layout',
+              JSON.stringify({ list: 240, panel: 300, editor: 480 }),
+            );
+          }
+        } catch {
+          // opaque origins (about:blank, file:) have no storage
+        }
+      });
+      await use();
+    },
+    { auto: true },
+  ],
   // Any uncaught error in the editor or the preview fails the test.
   failOnPageErrors: [
     async ({ page }, use) => {

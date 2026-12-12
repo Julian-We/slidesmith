@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { getKeymap, shortcutFor, subscribeHotkeys } from '../ui/hotkeys';
 import {
   Check,
   ChevronDown,
@@ -6,6 +7,7 @@ import {
   FileCode,
   Image as ImageIcon,
   ImagePlus,
+  Keyboard,
   Monitor,
   Moon,
   PanelRight,
@@ -63,6 +65,11 @@ interface Props {
   onExport: (kind: ExportKind) => void;
   /** Template mode only. */
   onImagePlaceholder: () => void;
+  /** Receives the image file input (the Image hotkey clicks it too). */
+  registerImageInput: (el: HTMLInputElement | null) => void;
+  shapeMenuOpen: boolean;
+  onShapeMenuOpen: (open: boolean) => void;
+  onOpenShortcuts: () => void;
 }
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -73,9 +80,12 @@ export function Toolbar(props: Props) {
   /** Template mode: deck-wide things (theme, CSS, export, present) are the deck's, not here. */
   const tm = snap.template !== null;
   const fileInput = useRef<HTMLInputElement>(null);
+  const keymap = useSyncExternalStore(subscribeHotkeys, getKeymap);
+  const key = (id: string) => shortcutFor(id, keymap);
+  const shown = (p: Panel) => props.inspectorOpen && panel === p;
   return (
     <header className="topbar">
-      <AppMenu />
+      <AppMenu onOpenShortcuts={props.onOpenShortcuts} />
       <span className="deck-title" title={snap.deckStatus?.hostPath}>
         {snap.title || 'Untitled'}
       </span>
@@ -102,10 +112,14 @@ export function Toolbar(props: Props) {
         icon={Type}
         label="Text box"
         detail="Add a text box"
+        shortcut={key('insert:text')}
         onClick={props.onTextBox}
         disabled={snap.readOnly}
       />
       <ShapeMenu
+        open={props.shapeMenuOpen}
+        onOpenChange={props.onShapeMenuOpen}
+        keymap={keymap}
         disabled={snap.readOnly}
         active={props.shapeTool}
         onTool={props.onShape}
@@ -115,11 +129,15 @@ export function Toolbar(props: Props) {
         icon={ImageIcon}
         label="Image"
         detail="Add images (or drop / paste them onto the slide)"
+        shortcut={key('insert:image')}
         onClick={() => fileInput.current?.click()}
         disabled={snap.readOnly}
       />
       <input
-        ref={fileInput}
+        ref={(el) => {
+          fileInput.current = el;
+          props.registerImageInput(el);
+        }}
         type="file"
         accept={IMAGE_ACCEPT}
         multiple
@@ -135,6 +153,7 @@ export function Toolbar(props: Props) {
         <IconButton
           icon={ImagePlus}
           label="Image placeholder"
+          shortcut={key('insert:image-placeholder')}
           detail="An empty picture box: double-click it in a slide made from this template to add a picture"
           onClick={props.onImagePlaceholder}
           disabled={snap.readOnly}
@@ -144,6 +163,7 @@ export function Toolbar(props: Props) {
         icon={CodeXml}
         label="Code"
         detail="Add a code block (syntax highlighted)"
+        shortcut={key('insert:code')}
         onClick={props.onCode}
         disabled={snap.readOnly}
       />
@@ -151,6 +171,7 @@ export function Toolbar(props: Props) {
         icon={Sigma}
         label="Math"
         detail="Add an equation (LaTeX). Inline math: type $x^2$ in any text."
+        shortcut={key('insert:math')}
         onClick={props.onMath}
         disabled={snap.readOnly}
       />
@@ -180,15 +201,17 @@ export function Toolbar(props: Props) {
             icon={Palette}
             label="Design…"
             detail="Design the theme: colours, fonts, text sizes, background"
+            shortcut={key('panel:theme')}
             onClick={() => props.onTogglePanel('theme')}
-            aria-pressed={panel === 'theme'}
+            aria-pressed={shown('theme')}
           />
           <IconButton
             icon={FileCode}
             label="Custom CSS"
             detail="Edit theme/custom.css"
+            shortcut={key('panel:css')}
             onClick={() => props.onTogglePanel('css')}
-            aria-pressed={panel === 'css'}
+            aria-pressed={shown('css')}
           />
           <span className="divider" />
         </>
@@ -197,8 +220,9 @@ export function Toolbar(props: Props) {
         icon={SquareCode}
         label="Edit HTML"
         detail="Edit this slide's HTML"
+        shortcut={key('panel:html')}
         onClick={() => props.onTogglePanel('html')}
-        aria-pressed={panel === 'html'}
+        aria-pressed={shown('html')}
       />
       <IconButton
         icon={PanelRight}
@@ -235,7 +259,7 @@ const APPEARANCES: { value: Appearance; label: string; icon: LucideIcon }[] = [
 ];
 
 /** The "slidesmith" name opens the app menu: appearance (later also keyboard shortcuts). */
-function AppMenu() {
+function AppMenu({ onOpenShortcuts }: { onOpenShortcuts: () => void }) {
   const [open, setOpen] = useState(false);
   const appearance = useSyncExternalStore(onAppearanceChange, getAppearance);
   const root = useRef<HTMLDivElement>(null);
@@ -287,6 +311,18 @@ function AppMenu() {
               </button>
             ))}
           </div>
+          <div className="menu-separator" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onOpenShortcuts();
+            }}
+          >
+            <Keyboard size={16} strokeWidth={1.75} aria-hidden="true" />
+            <span>Keyboard shortcuts…</span>
+          </button>
         </div>
       )}
     </div>
