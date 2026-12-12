@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Integration test: launcher → server (native mode, then Docker) → API → file ownership → clean
-# shutdown on Ctrl+C. The native part needs Node 24+ and npm; the Docker part needs Docker running
-# (skipped otherwise, except under CI) and builds the image if missing (via the launcher).
+# Integration test: launcher → server (native mode, the default, then Docker) → API → file
+# ownership → clean shutdown on Ctrl+C. The native part needs Node 24+ and npm; the Docker part
+# needs Docker running (skipped otherwise, except under CI) and builds the image if missing (via
+# the launcher).
 set -euo pipefail
 set -m # job control: the background launcher gets its own process group, like a terminal
 
@@ -254,13 +255,13 @@ else
     *) bad "unknown runtime: $out" ;;
   esac
 fi
-echo native >"$config/slidesmith/runtime"
+rm "$config/slidesmith/runtime" # no runtime file: the default
 
 deck="$work/native deck"
 log="$work/native.log"
 start_launcher "$log" "$launcher" --yes --no-open "$deck"
 native_pid="$launcher_pid"
-if grep -q 'without Docker' "$log"; then ok "runtime file 'native' runs without Docker"; else bad "not native: $(tail -n 3 "$log")"; fi
+if grep -q 'without Docker' "$log"; then ok "runs without Docker by default"; else bad "not native: $(tail -n 3 "$log")"; fi
 if grep -q 'building slidesmith' "$log"; then ok "first run builds into the cache"; else bad "first run did not build"; fi
 
 common_checks native "$deck" "$log"
@@ -316,7 +317,14 @@ if grep -q 'building' "$work/native2.log"; then bad "rebuilt without a source ch
 echo probe >"$copy/scripts/probe.txt"
 deck2="$work/native deck 2"
 mkdir -p "$deck2"
+echo docker >"$config/slidesmith/runtime" # --native must override it
 start_launcher "$work/native3.log" "$launcher" --native --no-open "$deck2"
+rm "$config/slidesmith/runtime"
+if grep -q 'without Docker' "$work/native3.log"; then
+  ok "--native overrides the runtime file"
+else
+  bad "--native did not override 'docker' in the runtime file"
+fi
 second_pid="$launcher_pid"
 if grep -q 'building slidesmith .*the slidesmith sources changed' "$work/native3.log"; then
   ok "a source change rebuilds"
@@ -345,7 +353,7 @@ else
 fi
 
 # =============================================================================================
-# Docker mode (the runtime file still says native: --docker overrides it)
+# Docker mode (chosen by the runtime file; --docker is the same switch)
 # =============================================================================================
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   if [ -n "${CI:-}" ]; then
@@ -361,9 +369,10 @@ fi
 echo "docker mode"
 deck="$work/new deck" # space in the path on purpose
 log="$work/launcher.log"
-start_launcher "$log" "$repo/bin/slidesmith" --docker --yes --no-open "$deck"
+echo docker >"$config/slidesmith/runtime"
+start_launcher "$log" "$repo/bin/slidesmith" --yes --no-open "$deck"
 docker_pid="$launcher_pid"
-if grep -q 'without Docker' "$log"; then bad "--docker did not override the runtime file"; else ok "--docker overrides the runtime file"; fi
+if grep -q 'without Docker' "$log"; then bad "runtime file 'docker' was ignored"; else ok "runtime file 'docker' runs in Docker"; fi
 ok "launcher started at $url"
 
 label="$(docker image inspect --format '{{ index .Config.Labels "org.slidesmith.source-hash" }}' "slidesmith:$version")"

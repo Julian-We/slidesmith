@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # slidesmith — open a reveal.js deck folder in the slidesmith editor.
-# Runs the editor in Docker (default) or natively with Node on this computer (--native, or the
-# config's runtime file).
+# Runs the editor with Node on this computer (default) or in Docker (--docker, or the config's
+# runtime file).
 #
 # Usage: slidesmith [options] <folder>
 #
-# Compatible with macOS's bash 3.2. Needs curl, plus docker (Docker mode) or Node 24+ and npm
-# (native mode).
+# Compatible with macOS's bash 3.2. Needs curl, plus Node 24+ and npm (default) or docker
+# (Docker mode).
 set -euo pipefail
 
 CONTAINER_PORT=3000
@@ -20,8 +20,8 @@ Opens <folder> in the slidesmith editor. The folder is created (after confirmati
 Options:
   -y, --yes       create the folder without asking
       --no-open   do not open the browser (just print the URL)
-      --native    run with Node on this computer, without Docker (needs Node 24+)
-      --docker    run in Docker
+      --native    run with Node on this computer (the default; needs Node 24+)
+      --docker    run in Docker instead (sandboxed; needs Docker running)
       --rebuild   rebuild the Docker image or the native build even if it is up to date
               (both are rebuilt automatically when the slidesmith sources change)
       --version   print the slidesmith version
@@ -31,7 +31,7 @@ Config: ${XDG_CONFIG_HOME:-~/.config}/slidesmith/
   token           Claude subscription token from `claude setup-token` (chmod 600), optional
   templates/      user slide templates (the editor can save slides here)
   runtime         "native" or "docker": how slidesmith runs when neither option is given
-                  (no file = docker)
+                  (no file = native)
 
 Native mode builds slidesmith into ~/Library/Caches/slidesmith (macOS) or
 ${XDG_CACHE_HOME:-~/.cache}/slidesmith (Linux); SLIDESMITH_CACHE_DIR picks another folder.
@@ -111,7 +111,7 @@ if [ -z "$FOLDER" ] && [ $# -gt 0 ]; then FOLDER="$1"; fi
   exit 2
 }
 
-# ---- runtime: option, else the config's runtime file, else Docker ----
+# ---- runtime: option, else the config's runtime file, else native ----
 RUNTIME_FILE="$CONFIG_DIR/runtime"
 if [ -z "$MODE" ] && [ -f "$RUNTIME_FILE" ]; then
   MODE="$(tr -d '[:space:]' <"$RUNTIME_FILE")"
@@ -120,7 +120,7 @@ if [ -z "$MODE" ] && [ -f "$RUNTIME_FILE" ]; then
     *) die "$RUNTIME_FILE says \"$MODE\"; it should say native or docker" ;;
   esac
 fi
-MODE="${MODE:-docker}"
+MODE="${MODE:-native}"
 
 # ---- deck folder ----
 if [ -e "$FOLDER" ] && [ ! -d "$FOLDER" ]; then
@@ -198,7 +198,7 @@ docker_running() {
 # =============================================================================================
 run_docker() {
   command -v docker >/dev/null 2>&1 ||
-    die "docker is not installed (or run without Docker: slidesmith --native, see --help)"
+    die "docker is not installed (or run without --docker: slidesmith runs with Node by default)"
   local docker_err
   if ! docker_err="$(docker info 2>&1 >/dev/null)"; then
     case "$docker_err" in
@@ -207,7 +207,7 @@ run_docker() {
   (sudo usermod -aG docker \"\$USER\", then log out and in again) or use rootless Docker."
         ;;
       *) die "Docker is not running (start Docker Desktop, or the docker service on Linux;
-  or run without Docker: slidesmith --native, see --help)" ;;
+  or run without --docker: slidesmith runs with Node by default)" ;;
     esac
   fi
 
@@ -452,12 +452,13 @@ remove_old_builds() {
 
 run_native() {
   command -v node >/dev/null 2>&1 ||
-    die "Node.js is not installed. Native mode needs Node 24 or newer (macOS: brew install node),
-  or run in Docker: slidesmith --docker …"
+    die "Node.js is not installed. slidesmith needs Node 24 or newer (macOS: brew install node),
+  or run it in Docker: slidesmith --docker …"
   local node_major
   node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
   [ "$node_major" -ge 24 ] 2>/dev/null ||
-    die "Node $(node --version 2>/dev/null) is too old: native mode needs Node 24 or newer"
+    die "Node $(node --version 2>/dev/null) is too old: slidesmith needs Node 24 or newer
+  (macOS: brew upgrade node), or run it in Docker: slidesmith --docker …"
   command -v pdftocairo >/dev/null 2>&1 ||
     info "poppler is not installed, so PDF import is unavailable (macOS: brew install poppler)"
 
