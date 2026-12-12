@@ -7,3 +7,6 @@ playwright-report/
 *.log
 dev-deck/
 dev-templates/
+
+# stray output; test files are generated in memory (tests/fixtures/make-files.ts)
+tests/fixtures/test.pdf
