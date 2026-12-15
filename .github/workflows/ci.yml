@@ -1,5 +1,6 @@
 # Linux check of everything (Phase 8a): lint, unit tests, browser tests in Chromium, Firefox and
-# WebKit, the Docker image and the launcher integration test (incl. file ownership with --user).
+# WebKit, the Docker image and the launcher integration test (native mode, and Docker mode incl.
+# file ownership with --user).
 # macOS is checked locally: GitHub's macOS runners have no Docker.
 name: CI
 

@@ -1,8 +1,9 @@
 # slidesmith
 
-A local, browser-based editor for [reveal.js](https://revealjs.com) presentations. It runs in Docker
-and edits the deck in whichever folder you point it at. Decks stay plain reveal.js HTML that opens
-without slidesmith.
+A local, browser-based editor for [reveal.js](https://revealjs.com) presentations. It runs with
+the Node on your computer (or, if you prefer, in Docker: see "Running in Docker") and edits the
+deck in whichever folder you point it at. Decks stay plain reveal.js HTML that opens without
+slidesmith.
 
 Features: slides you drag, resize and rotate freely; text, images (also TIFF and PDF), code with
 highlighting, KaTeX math and speaker notes; templates and themes; fragments and auto-animate;
@@ -12,17 +13,19 @@ offline folder, a single HTML file or a PDF. See `CLAUDE.md` for the spec and ro
 
 ## Requirements
 
-- macOS or Linux with Docker: tested with Docker Desktop on macOS and Docker Engine on Linux
+- macOS or Linux with Node 24+ (macOS: `brew install node`)
+- Optional: poppler for PDF import (`brew install poppler`; Linux: `poppler-utils`)
+- Optional: Docker, to run slidesmith in a container instead (tested with Docker Desktop on macOS
+  and Docker Engine on Linux)
 - `bash`, `curl`, `git`
 - A current Chrome/Edge, Firefox or Safari (tested with Playwright's Chromium, Firefox and WebKit)
-- For development: Node 24+
 
 ## Quick start
 
 ```sh
 git clone <this repo> slidesmith && cd slidesmith
 ./install.sh                 # symlinks the launcher into ~/.local/bin
-slidesmith ~/talks/my-deck   # first run builds the Docker image (a few minutes)
+slidesmith ~/talks/my-deck   # the first run builds slidesmith (a minute or two)
 ```
 
 1. The browser opens slidesmith for the folder. It's empty, so type a title and click **Create
@@ -38,18 +41,35 @@ slidesmith ~/talks/my-deck   # first run builds the Docker image (a few minutes)
    `index.html` in a browser, even without slidesmith and offline.
 
 The launcher binds the editor to `127.0.0.1` on a free port, opens your browser, and stops the
-container on Ctrl+C. Options: `--yes` (create the folder without asking), `--no-open`,
-`--rebuild` (force a rebuild; the image is rebuilt automatically when the slidesmith sources
-change, e.g. after `git pull`), `--version`, `--help`.
+editor on Ctrl+C. slidesmith is built into `~/Library/Caches/slidesmith/` (Linux:
+`~/.cache/slidesmith/`, about 800 MB) and rebuilt by itself when the slidesmith sources change,
+e.g. after `git pull`. Options: `--yes` (create the folder without asking), `--no-open`,
+`--rebuild` (force a rebuild), `--docker` (see below), `--version`, `--help`.
+
+### Running in Docker
+
+slidesmith can also run in a container, which walls it off from the rest of your computer (see
+"Privacy and security"). It needs Docker Desktop (macOS) or Docker Engine (Linux) running:
+
+```sh
+slidesmith --docker ~/talks/my-deck          # once; the first run builds the image (a few minutes)
+echo docker > ~/.config/slidesmith/runtime   # always (delete the file to go back)
+```
+
+`--native` runs without Docker for one run even when the file says `docker`. On macOS, Docker
+Desktop runs a Linux virtual machine that keeps several GB of memory while it runs; limit it in
+Docker Desktop → Settings → Resources (3 GB is plenty for slidesmith) and turn on Resource Saver,
+which stops the machine when no container is running.
 
 ### Updating and uninstalling
 
-- **Update:** `git pull` in the slidesmith folder. The next `slidesmith <folder>` rebuilds the
-  Docker image by itself.
-- **Uninstall:** remove the launcher link (`rm ~/.local/bin/slidesmith`), the images
-  (`docker image ls slidesmith` lists them; `docker image rm slidesmith:<version>`), and if you
-  like the config folder `~/.config/slidesmith/` (your token and saved templates). Your decks
-  are untouched.
+- **Update:** `git pull` in the slidesmith folder. The next `slidesmith <folder>` rebuilds
+  slidesmith (or, in Docker mode, the image) by itself.
+- **Uninstall:** remove the launcher link (`rm ~/.local/bin/slidesmith`), the build
+  (`rm -rf ~/Library/Caches/slidesmith`, Linux `~/.cache/slidesmith`), Docker images if you used
+  Docker mode (`docker image ls slidesmith` lists them; `docker image rm slidesmith:<version>`),
+  and if you like the config folder `~/.config/slidesmith/` (your token, saved templates and the runtime choice). Your
+  decks are untouched.
 
 ### Keyboard shortcuts
 
@@ -328,7 +348,8 @@ claude setup-token
 (umask 077; printf '%s' '<token>' > ~/.config/slidesmith/token)
 ```
 
-Restart slidesmith afterwards. The token is passed to the container as an environment variable.
+Restart slidesmith afterwards. The token is passed to the server (in Docker: the container) as an
+environment variable.
 It is never written to the deck folder, logs or exports. Without it, the ✨ AI tab shows these
 steps instead.
 
@@ -403,28 +424,37 @@ Markup it doesn't know (custom elements, attributes, classes, scripts) is kept a
 
 - The editor is only reachable from your own computer (`127.0.0.1`); requests from other web
   pages are refused.
-- The container sees only the deck folder and `~/.config/slidesmith/templates/`, runs without
-  root and with a read-only file system.
+- By default the server runs as you, without a container around it. slidesmith itself writes
+  only inside the deck folder (every path is checked, never through symbolic links) and the
+  templates folder, and the AI calls run with all of Claude's tools switched off. Claude Code's
+  working files go into a temporary folder that is deleted on exit, never your `~/.claude`.
+- Docker mode (`--docker`) adds a wall: the container sees only the deck folder and
+  `~/.config/slidesmith/templates/`, runs without root and with a read-only file system.
 - Nothing leaves your computer unless you click an ✨ AI button; see "AI features" for what is
-  sent. The token stays in `~/.config/slidesmith/token` and is passed to the container as an
+  sent. The token stays in `~/.config/slidesmith/token` and is passed to the server as an
   environment variable; it is never written to the deck, the logs or exports.
 
 ## Troubleshooting
 
-- **"Docker is not running"**: start Docker Desktop (macOS) or the service
-  (`sudo systemctl start docker`).
-- **"no permission to use Docker"** (Linux): add yourself to the `docker` group
+- **"Node.js is not installed" / "Node … is too old"**: install Node 24 or newer
+  (`brew install node` / `brew upgrade node`), or use Docker mode.
+- **"building slidesmith failed"**: the first build downloads packages (needs the internet) and
+  about 800 MB of disk; run again to retry, or with `--rebuild` to start over.
+- **PDF import unavailable**: install poppler (`brew install poppler`; Linux: `poppler-utils`).
+- **"Docker is not running"** (Docker mode): start Docker Desktop (macOS) or the service
+  (`sudo systemctl start docker`), or run without `--docker`.
+- **"no permission to use Docker"** (Docker mode, Linux): add yourself to the `docker` group
   (`sudo usermod -aG docker "$USER"`, then log out and in) or use rootless Docker.
-- **The container can't access the folder** (macOS): Docker Desktop shares `/Users`,
+- **The container can't access the folder** (Docker mode, macOS): Docker Desktop shares `/Users`,
   `/Volumes`, `/private` and `/tmp` by default; a folder elsewhere must be added under
   Settings → Resources → File sharing.
-- **SELinux** (Fedora, RHEL): the launcher relabels the deck folder and the templates folder
+- **SELinux** (Docker mode; Fedora, RHEL): the launcher relabels the deck folder and the templates folder
   (`:z`) so the container may use them; other folders aren't touched.
 - **"Saving failed"**: the banner says why (no permission, disk full, folder moved or deleted).
   slidesmith retries by itself and saves as soon as the problem is fixed; **Retry** tries at once.
-- **Files in iCloud Drive** with "Optimize Mac Storage" may be offloaded: Docker can't download
-  them, so images or the deck don't load or save ("input/output error"). Keep decks you work on
-  downloaded ("Keep Downloaded" in Finder) or outside iCloud Drive.
+- **Files in iCloud Drive** (Docker mode) with "Optimize Mac Storage" may be offloaded: Docker
+  can't download them, so images or the deck don't load or save ("input/output error"). Keep
+  decks you work on downloaded ("Keep Downloaded" in Finder) or outside iCloud Drive.
 - **"slidesmith has stopped"** banner: the terminal was closed or Ctrl+C was pressed. Download
   unsaved changes from the banner if it offers that, then run `slidesmith <folder>` again (it
   opens a new tab).
@@ -449,7 +479,7 @@ npm run dev          # server on :3000 + Vite on :5173, deck folder ./dev-deck
 npm test             # unit + HTML round-trip tests
 npm run test:e2e     # browser checks (Chromium, Firefox, WebKit)
 npm run lint         # ESLint + Prettier + TypeScript
-npm run docker:build && npm run test:launcher
+npm run docker:build && npm run test:launcher   # native mode always, Docker mode if it's running
 ```
 
 GitHub Actions (`.github/workflows/ci.yml`) runs all of these on Ubuntu for every push and pull

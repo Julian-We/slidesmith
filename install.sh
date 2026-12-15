@@ -26,11 +26,21 @@ Optional, for AI features: create a Claude subscription token and store it:
 EOF
 fi
 
-if ! command -v docker >/dev/null 2>&1; then
+node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+if [ "$node_major" -lt 24 ] 2>/dev/null; then
+  cat <<EOF
+
+Note: slidesmith runs with Node 24 or newer, which is not installed here
+(macOS: brew install node). Or run it in Docker (Docker Desktop / Docker Engine): use
+slidesmith --docker, or always: echo docker > "$config_dir/runtime"
+EOF
+fi
+if ! command -v pdftocairo >/dev/null 2>&1; then
   echo
-  echo "Note: Docker is not installed. slidesmith needs Docker Desktop (macOS) or Docker Engine (Linux)."
+  echo "Optional, for PDF import: poppler (macOS: brew install poppler; Linux: poppler-utils)."
 fi
 
 echo
-echo "The Docker image is built automatically on the first run. Try: slidesmith ~/my-deck"
+echo "The first run builds slidesmith into your cache folder (a minute or two)."
+echo "Try: slidesmith ~/my-deck"
 echo "Help: slidesmith --help, and $repo/README.md (Troubleshooting)"
